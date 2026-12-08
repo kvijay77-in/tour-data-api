@@ -149,18 +149,18 @@ rides:
           float_to_stage: 2
       rider_exit: 1
       checkins:
-        not_riding: 4
+        not_riding: 5
         quit:
           - { after_stage: Start, count: 1 }
           - { after_stage: PS1, count: 4 }
           - { after_stage: PS2, count: 5 }
-        finished: 10
+        finished: 17
         # In-progress riders: checked in up to and including the named stage
         # Distribution: more toward later stages, fewer at earlier stages
         in_progress:
-          PS2: 27
-          PS1: 17
-          Start: 2
+          PS2: 34
+          PS1: 21
+          Start: 3
 
     - day: 5
       name: "Day 5"
