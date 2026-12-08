@@ -565,7 +565,7 @@ Detailed inventory of everything deployment creates in your AWS account.
 
 | Function | Endpoint | Purpose |
 |---|---|---|
-| GetActiveTourFunction | `GET /v1/tours/active` | Get currently active tour |
+| GetActiveTourFunction | `GET /v1/tours/active` | Get all currently active tours |
 | GetTourFunction | `GET /v1/tours/{tourId}` | Get tour details |
 | ListToursFunction | `GET /v1/tours` | List all tours |
 | CreateTourFunction | `POST /v1/tours` | Create tour and optionally provision tables |

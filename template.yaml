@@ -441,7 +441,7 @@ Resources:
     Properties:
       CodeUri: src/functions/tours/
       Handler: get_active.lambda_handler
-      Description: Get the currently active tour
+      Description: Get all currently active tours
       Layers:
         - !Ref CommonLayer
       Policies:
