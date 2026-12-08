@@ -13,6 +13,7 @@ from handler_utils import api_handler
 from validation import validate_tour_id, ValidationError
 from dynamodb_utils import scan_tour_items, query_tour_items
 from models import RideStatus
+from botocore.exceptions import ClientError
 
 sys.path.insert(0, "/opt/python")
 
@@ -28,7 +29,7 @@ def lambda_handler(event, context):
     Query parameter: status (optional - PLANNED, ACTIVE, COMPLETED, CLOSED)
 
     Returns:
-    - 200: List of rides (may be empty)
+    - 200: List of rides (empty if none defined or tour not yet provisioned)
     - 400: Invalid tour ID or status
     - 500: Server error
     """
@@ -60,19 +61,29 @@ def lambda_handler(event, context):
         "Listing rides for tour: %s, status filter: %s", tour_id, status_filter or "all"
     )
 
-    if status_filter:
-        # Use StatusIndex GSI for efficient status filtering
-        rides = query_tour_items(
-            table_type="Ride",
-            tour_id=tour_id,
-            key_condition_expression="#status = :status",
-            expression_values={":status": status_filter},
-            expression_names={"#status": "status"},
-            index_name="StatusIndex",
-        )
-    else:
-        # Scan all rides (table is tour-scoped, so this is bounded)
-        rides = scan_tour_items(table_type="Ride", tour_id=tour_id)
+    try:
+        if status_filter:
+            # Use StatusIndex GSI for efficient status filtering
+            rides = query_tour_items(
+                table_type="Ride",
+                tour_id=tour_id,
+                key_condition_expression="#status = :status",
+                expression_values={":status": status_filter},
+                expression_names={"#status": "status"},
+                index_name="StatusIndex",
+            )
+        else:
+            # Scan all rides (table is tour-scoped, so this is bounded)
+            rides = scan_tour_items(table_type="Ride", tour_id=tour_id)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            # Tour not provisioned yet (no Ride table): treat as no rides
+            logger.info(
+                "Ride table not found for tour %s; returning empty list", tour_id
+            )
+            rides = []
+        else:
+            raise
 
     # Sort rides by date
     rides.sort(key=lambda r: r.get("date", ""))
