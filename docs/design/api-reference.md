@@ -55,7 +55,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Domain | Method | Path | Purpose | Contract | Example | Mgmt App | Rider App |
 |---|---|---|---|---|---|---|---|
 | Config | GET | `/v1/config` | Get enabled app configuration items | [Config](#config) | [Example](#get-config) | ✅ | ✅ |
-| Tours | GET | `/v1/tours/active` | Get currently active tour | [Tours](#tours) | [Example](#get-active-tour) | ✅ | ✅ |
+| Tours | GET | `/v1/tours/active` | Get all currently active tours | [Tours](#tours) | [Example](#get-active-tours) | ✅ | ✅ |
 | Tours | GET | `/v1/tours/{tourId}` | Get tour details | [Tours](#tours) | [Example](#get-tour) | ✅ | ✅ |
 | Tours | GET | `/v1/tours` | List tours | [Tours](#tours) | [Example](#list-tours) | ✅ | ✅ |
 | Tours | POST | `/v1/tours` | Create tour, optionally provision tables | [Tours](#tours) | [Example](#create-tour) | ✅ | ❌ |
@@ -188,7 +188,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `GET /v1/tours/active` | None | None | None | No body required; always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
+| `GET /v1/tours/active` | None | None | None | No body required; returns all ACTIVE tours as `{ "tours": [...], "count": N }` (same structure as `GET /v1/tours`); returns `404 NO_ACTIVE_TOUR` when none are active; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
 | `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
 | `GET /v1/tours` | None | `status` (optional) | None | `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
 | `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 13 tour tables only when `true`; successful provisioning sets `provisionedAt` |
@@ -435,28 +435,35 @@ Items returned for `configType=ID_CODE_TYPE,ARTIFACTS` have the same envelope. F
 
 #### Tours Examples
 
-##### Get Active Tour
+##### Get Active Tours
 
 ```http
 GET /v1/tours/active
 ```
 
-Response `200 OK`:
+Response `200 OK` (all ACTIVE tours, same structure as [List Tours](#list-tours)):
 ```json
 {
-  "tourId": "TOT-2026",
-  "name": "Tour of Tamilnadu 2026",
-  "startDate": "2026-02-10",
-  "endDate": "2026-02-17",
-  "status": "ACTIVE",
-  "rideCount": 8,
-  "selfQuitRidingAllowed": false,
-  "description": "Annual coastal cycling tour",
-  "provisionedAt": "2026-01-05T09:01:30Z",
-  "createdAt": "2026-01-05T09:00:00Z",
-  "updatedAt": "2026-02-09T18:00:00Z"
+  "tours": [
+    {
+      "tourId": "TOT-2026",
+      "name": "Tour of Tamilnadu 2026",
+      "startDate": "2026-02-10",
+      "endDate": "2026-02-17",
+      "status": "ACTIVE",
+      "rideCount": 8,
+      "selfQuitRidingAllowed": false,
+      "description": "Annual coastal cycling tour",
+      "provisionedAt": "2026-01-05T09:01:30Z",
+      "createdAt": "2026-01-05T09:00:00Z",
+      "updatedAt": "2026-02-09T18:00:00Z"
+    }
+  ],
+  "count": 1
 }
 ```
+
+Response `404 Not Found` when no tour is active: error code `NO_ACTIVE_TOUR`.
 
 ##### Get Tour
 
@@ -464,7 +471,7 @@ Response `200 OK`:
 GET /v1/tours/TOT-2026
 ```
 
-Response `200 OK`: same object as [Get Active Tour](#get-active-tour).
+Response `200 OK`: returns a single tour object (the same shape as one entry in `tours` from [Get Active Tours](#get-active-tours)).
 
 ##### List Tours
 

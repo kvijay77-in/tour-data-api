@@ -1,7 +1,7 @@
 """
 Get active tour Lambda function
 
-Returns the currently active tour using the StatusIndex GSI.
+Returns all currently active tours using the StatusIndex GSI.
 """
 
 import sys
@@ -21,12 +21,12 @@ logger = get_logger(__name__)
 @api_handler("Failed to retrieve active tour")
 def lambda_handler(event, context):
     """
-    Get the currently active tour
+    Get all currently active tours
 
     Uses StatusIndex GSI to efficiently query by status.
 
     Returns:
-        200: Active tour data
+        200: List of active tours ({"tours": [...], "count": N})
         404: No active tour found
         500: Server error
     """
@@ -47,8 +47,7 @@ def lambda_handler(event, context):
             error_code="NO_ACTIVE_TOUR", message="No active tour found", status_code=404
         )
 
-    # Return first active tour (should be only one)
-    tour = items[0]
-
-    logger.info("Found active tour: %s", tour.get("tourId"))
-    return success_response(apply_tour_defaults(tour))
+    logger.info("Found %s active tour(s)", len(items))
+    return success_response(
+        {"tours": [apply_tour_defaults(item) for item in items], "count": len(items)}
+    )

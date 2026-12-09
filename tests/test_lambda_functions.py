@@ -121,7 +121,7 @@ def dynamodb_mock(aws_credentials):
 
 
 def test_get_active_tour_success(dynamodb_mock):
-    """Test getting active tour - success case"""
+    """Test getting active tours - success case"""
     # Import after environment setup
     from get_active import lambda_handler
     
@@ -143,8 +143,32 @@ def test_get_active_tour_success(dynamodb_mock):
     assert response['statusCode'] == 200
     body = json.loads(response['body'])
     assert body['success'] is True
-    assert body['data']['tourId'] == MOCK_TOUR_ID
-    assert body['data']['status'] == TourStatus.ACTIVE.value
+    assert body['data']['count'] == 1
+    assert body['data']['tours'][0]['tourId'] == MOCK_TOUR_ID
+    assert body['data']['tours'][0]['status'] == TourStatus.ACTIVE.value
+
+
+def test_get_active_tours_multiple(dynamodb_mock):
+    """Test getting active tours - multiple active tours are all returned"""
+    from get_active import lambda_handler
+
+    table = dynamodb_mock.Table('test-tour-master-table')
+    item = table.get_item(Key={'tourId': MOCK_TOUR_ID})['Item']
+    item['tourId'] = 'second-active-tour'
+    table.put_item(Item=item)
+
+    event = {
+        'version': '2.0',
+        'routeKey': 'GET /v1/tours/active',
+        'rawPath': '/v1/tours/active'
+    }
+
+    response = lambda_handler(event, None)
+
+    assert response['statusCode'] == 200
+    body = json.loads(response['body'])
+    assert body['data']['count'] == 2
+    assert {t['tourId'] for t in body['data']['tours']} == {MOCK_TOUR_ID, 'second-active-tour'}
 
 
 def test_get_active_tour_not_found(dynamodb_mock):
