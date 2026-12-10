@@ -20,14 +20,20 @@ from event_engine import (
     _get_event_definition,
     _get_occurrence,
     cancel_record,
+    effect_record_cancel_error,
     get_claim,
     parse_body,
     record_activity,
 )
+import event_effects
 import event_registration
 from models import EventOccurrenceStatus, EventRecordOutcome, utc_now_iso
 from response import bad_request_response, error_response, success_response
-from rider_identity import reject_client_rider_id, resolve_active_caller_tour_rider
+from rider_identity import (
+    reject_client_rider_id,
+    resolve_active_caller_tour_rider,
+    resolve_caller_applicant,
+)
 from validation import (
     ValidationError,
     validate_activity_id,
@@ -38,7 +44,7 @@ from validation import (
     validate_tour_id,
 )
 
-SELF_RECORD_FIELDS = {"activityId", "timestamp", "outcome", "variantSelected"}
+SELF_RECORD_FIELDS = {"activityId", "timestamp", "outcome", "variantSelected", "inputs"}
 SELF_RECORD_OUTCOMES = {
     EventRecordOutcome.COMPLETED.value,
     EventRecordOutcome.OPTED_OUT.value,
@@ -161,8 +167,14 @@ def _unregister(tour_id: str, occurrence_id: str, rider_id: str) -> Dict[str, An
     )
 
 
-def _rider_request_context(event: Dict[str, Any]):
-    """Common Rider API preamble: path, body without riderId, caller identity."""
+def _rider_request_context(event: Dict[str, Any], allow_applicant: bool = False):
+    """Common Rider API preamble: path, body without riderId, caller identity.
+
+    With ``allow_applicant`` the caller of an APPLICANT-scope event is resolved
+    as an applicant instead: ``identity`` then holds ``profileId``, ``riderId``
+    (the pre-registration ID, or None before pre-registering), ``applicant``
+    and ``participantScope``.
+    """
     path, error = _occurrence_path(event)
     if error:
         return None, None, None, error
@@ -174,6 +186,19 @@ def _rider_request_context(event: Dict[str, Any]):
     denied = reject_client_rider_id(body, [event.get("queryStringParameters") or {}])
     if denied:
         return None, None, None, denied
+    if allow_applicant:
+        event_definition = _get_event_definition(path[0], path[1]) or {}
+        if event_effects.is_applicant_event(event_definition):
+            profile_id, applicant, error = resolve_caller_applicant(event, path[0])
+            if error:
+                return None, None, None, error
+            identity = {
+                "profileId": profile_id,
+                "riderId": (applicant or {}).get("preRegistrationId"),
+                "applicant": applicant,
+                "participantScope": event_effects.scope_of(event_definition),
+            }
+            return path, body, identity, None
     identity, error = resolve_active_caller_tour_rider(event, path[0])
     if error:
         return None, None, None, error
@@ -362,7 +387,7 @@ def staff_unregister(event: Dict[str, Any]) -> Dict[str, Any]:
 
 def create_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
     """POST .../occurrences/{occurrenceId}/self-records (Rider API)."""
-    path, body, identity, error = _rider_request_context(event)
+    path, body, identity, error = _rider_request_context(event, allow_applicant=True)
     if error:
         return error
     tour_id, event_id, occurrence_id = path
@@ -401,6 +426,8 @@ def create_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
     }
     if body.get("variantSelected") is not None:
         record_body["variantSelected"] = body["variantSelected"]
+    if body.get("inputs") is not None:
+        record_body["inputs"] = body["inputs"]
 
     return record_activity(
         event,
@@ -411,12 +438,13 @@ def create_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
         rider_id=identity["riderId"],
         recorded_by=identity["profileId"],
         self_service=True,
+        caller_profile_id=identity["profileId"],
     )
 
 
 def cancel_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
     """POST .../occurrences/{occurrenceId}/self-records/{recordId}/cancel (Rider API)."""
-    path, body, identity, error = _rider_request_context(event)
+    path, body, identity, error = _rider_request_context(event, allow_applicant=True)
     if error:
         return error
     tour_id, event_id, occurrence_id = path
@@ -436,7 +464,7 @@ def cancel_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     if not record:
         return error_response("RECORD_NOT_FOUND", "Record not found.", status_code=404)
-    if record.get("riderId") != identity["riderId"]:
+    if not identity["riderId"] or record.get("riderId") != identity["riderId"]:
         return error_response(
             "NOT_OWN_RECORD",
             "You can only cancel your own activity records.",
@@ -455,6 +483,9 @@ def cancel_self_record(event: Dict[str, Any]) -> Dict[str, Any]:
             "Self-service is not allowed for this activity.",
             status_code=403,
         )
+    effect_error = effect_record_cancel_error(tour_id, event_id, record)
+    if effect_error:
+        return effect_error
     return cancel_record(
         tour_id, record, identity["profileId"], (body or {}).get("cancelReason")
     )

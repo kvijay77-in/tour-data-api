@@ -63,21 +63,27 @@ events:
     sequence_enforced: true
     default_allowed_type_codes: ["1"]
     registration_enabled: false
-    self_service_allowed: false
+    # Self-service gate model: any explicit false (event, activity, occurrence or
+    # override) wins, so the event allows self-service and each activity that
+    # must stay staff-only says so explicitly.
+    self_service_allowed: true
     activities:
       - activity_id: ACT-001
         name: "ID Card collection"
         sequence_no: 0
         mandatory: true
+        self_service_allowed: false
       - activity_id: ACT-002
         name: "Indemnity Agreement signing"
         sequence_no: 1
         mandatory: true
+        self_service_allowed: false
         prerequisite_activity_ids: [ACT-001]
       - activity_id: ACT-003
         name: "Jersey collection"
         sequence_no: 2
         mandatory: true
+        self_service_allowed: false
         prerequisite_activity_ids: [ACT-002]
       - activity_id: ACT-004
         name: "Nutri-Pack collection"
@@ -91,6 +97,7 @@ events:
         name: "Goodies Bag collection"
         sequence_no: 4
         mandatory: false
+        self_service_allowed: false
         allow_opt_out: true
         prerequisite_activity_ids: [ACT-004]
 
@@ -109,9 +116,10 @@ events:
 
       # Today's occurrence — the one used for live manual QR-scan testing.
       # Left PLANNED with no records unless --include-in-progress is passed.
+      # Event and occurrence dates (startDate/endDate) are derived from the
+      # occurrence day offsets; use end_day_offset for multi-day occurrences.
       - day_offset: 0
         seq: 1
-        self_service_allowed: true
         in_progress:
           status: ACTIVE
           # Riders whose furthest completed activity is the given one.

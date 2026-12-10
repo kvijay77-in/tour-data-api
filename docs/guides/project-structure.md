@@ -1,5 +1,5 @@
 # Project structure
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-10_
 
 The main source folders and application entry points are:
 
@@ -20,9 +20,11 @@ tour-data-api/
 │   └── requirements/
 ├── events/
 ├── scripts/
-│   └── simulate/
+│   ├── simulate/
+│   └── smoke/
 ├── src/
 │   ├── functions/
+│   │   ├── applicants/
 │   │   ├── artifacts/
 │   │   ├── checkins/
 │   │   ├── config/
@@ -47,12 +49,12 @@ tour-data-api/
 
 ## Source organization
 
-- `src/functions/` groups Lambda handlers by API domain. `hotels/` also contains asynchronous hotel-upload processing handlers; `notifications/` contains inbox, rule, device, and push-sender handlers.
-- `src/layers/common/` contains shared Python modules, including `checkin_service.py`, `event_engine.py`, `event_registration.py`, `event_self_service.py`, `handler_utils.py`, `notification_service.py`, `ownership.py`, `profile_schema.py`, `rbac.py`, `rider_identity.py`, `self_checkin_rules.py`, `self_service_policy.py`, and `tour_provisioning.py`.
+- `src/functions/` groups Lambda handlers by API domain. `applicants/` holds the tour-registration applicant handlers; `riders/` also holds the ADMINISTRATOR personal-code handlers. `hotels/` also contains asynchronous hotel-upload processing handlers; `notifications/` contains inbox, rule, device, and push-sender handlers.
+- `src/layers/common/` contains shared Python modules, including `applicant_events.py`, `applicant_service.py`, `checkin_service.py`, `event_effects.py`, `event_engine.py`, `event_registration.py`, `event_schedule.py`, `event_self_service.py`, `handler_utils.py`, `id_sequence.py`, `notification_service.py`, `ownership.py`, `personal_code_admin.py`, `profile_schema.py`, `rbac.py`, `rider_identity.py`, `self_checkin_rules.py`, `self_service_policy.py`, and `tour_provisioning.py`.
 - `cloudformation/` holds the manually deployed AWS access stacks (not part of the SAM application): `github-oidc.yaml` (GitHub OIDC provider) and `deploy-access.yaml` (per-environment deploy roles, policies, SAM artifacts bucket, Lambda permissions boundary) and `consumer-read-access.yaml` (per-app, per-environment read-only roles for the client app configuration parameters). See the [AWS Deploy Access Setup](aws-deploy-access-setup.md) guide.
 - `template.yaml` defines the API Gateway HTTP APIs, Lambda functions, shared DynamoDB resources, both Cognito pools, S3 buckets, IAM roles, and event-driven processing infrastructure.
 - `src/layers/common/tour_provisioning.py` defines tour-specific DynamoDB table schemas; `scripts/provision_tour.py` and the tour API use that shared table specification.
-- `events/` contains sample payloads for local Lambda invocation. `scripts/simulate/` contains data-generation tools and scenario files.
+- `events/` contains sample payloads for local Lambda invocation. `scripts/simulate/` contains data-generation tools and scenario files. `scripts/smoke/` contains manual end-to-end smoke tests against a deployed non-production stack.
 - `tests/` contains pytest tests and shared fixtures. See [Testing](../../tests/README.md).
 - `docs/` is organized by documentation type. `docs/README.md` is the documentation index; requirements, design, and guides are kept in their respective folders. `docs/misc/` contains historical reference material only.
 

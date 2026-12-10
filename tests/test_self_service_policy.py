@@ -49,21 +49,43 @@ def test_quit_riding_permission_ride_value_overrides_tour_value():
     ) is True
 
 
-def test_event_permission_precedence_from_override_to_event():
-    event = {'selfServiceAllowed': False}
-    activity = {'selfServiceAllowed': True}
-    occurrence = {'selfServiceAllowed': False}
+def test_event_self_service_gate_model_any_explicit_false_wins():
+    allowed_event = {'selfServiceAllowed': True}
+    denied_event = {'selfServiceAllowed': False}
 
-    assert activity_self_service_allowed(event, {}, {}, None) is False
-    assert activity_self_service_allowed(event, activity, {}, None) is True
-    assert activity_self_service_allowed(event, activity, occurrence, None) is False
-    assert activity_self_service_allowed(
-        event, activity, occurrence, {'selfServiceAllowed': True}
-    ) is True
-    assert activity_self_service_allowed(
-        {'selfServiceAllowed': True}, {}, {}, {'selfServiceAllowed': False}
-    ) is False
+    # Base value: activity if set, otherwise the event.
+    assert activity_self_service_allowed(allowed_event, {}, {}, None) is True
+    assert activity_self_service_allowed({}, {'selfServiceAllowed': True}, {}, None) is True
     assert activity_self_service_allowed({}, {}, {}, {}) is False
+    assert activity_self_service_allowed(allowed_event, {'selfServiceAllowed': None}, {}, None) is True
+
+    # Any explicit false at any level wins.
+    assert activity_self_service_allowed(denied_event, {'selfServiceAllowed': True}, {}, None) is False
+    assert activity_self_service_allowed(allowed_event, {'selfServiceAllowed': False}, {}, None) is False
+    assert activity_self_service_allowed(
+        allowed_event, {}, {'selfServiceAllowed': False}, None
+    ) is False
+    assert activity_self_service_allowed(
+        allowed_event, {}, {}, {'selfServiceAllowed': False}
+    ) is False
+
+    # Occurrence / override true no longer re-enables an activity defined as false.
+    assert activity_self_service_allowed(
+        allowed_event,
+        {'selfServiceAllowed': False},
+        {'selfServiceAllowed': True},
+        {'selfServiceAllowed': True},
+    ) is False
+
+
+def test_staff_only_effects_are_never_self_service():
+    event = {'selfServiceAllowed': True}
+    for effect in ('SET_STATUS', 'ALLOCATE_RIDER_ID'):
+        activity = {'selfServiceAllowed': True, 'effect': effect}
+        assert activity_self_service_allowed(event, activity, {}, None) is False
+    for effect in ('NONE', 'CAPTURE_INPUT', 'CREATE_PARTICIPANT', 'WITHDRAW_PARTICIPANT'):
+        activity = {'selfServiceAllowed': True, 'effect': effect}
+        assert activity_self_service_allowed(event, activity, {}, None) is True
 
 
 def test_ride_response_contains_only_calculated_policy_fields():

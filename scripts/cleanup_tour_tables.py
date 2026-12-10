@@ -38,7 +38,22 @@ import boto3
 from botocore.exceptions import ClientError
 
 # Tour-specific table types (must match models.TOUR_TABLE_TYPES)
-TOUR_TABLE_TYPES = ("TourRider", "Ride", "CheckIn", "User", "Notification", "Artifacts")
+TOUR_TABLE_TYPES = (
+    "TourRider",
+    "Ride",
+    "CheckIn",
+    "User",
+    "Notification",
+    "NotificationArchive",
+    "Artifacts",
+    "Event",
+    "EventOccurrence",
+    "EventActivityLogs",
+    "EventRegistration",
+    "Hotel",
+    "RoomAllocation",
+    "TourApplicant",
+)
 
 
 def find_tour_tables(dynamodb_client, stack_name):

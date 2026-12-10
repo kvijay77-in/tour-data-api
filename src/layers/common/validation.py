@@ -63,28 +63,32 @@ def validate_optional_bool(value: Any, field_name: str) -> None:
         )
 
 
-def validate_rider_id(rider_id: str) -> None:
-    """
-    Validate Rider ID format (R followed by 1-3 digits, no padding)
+# Generic tour participant ID shape: 1-4 uppercase letters followed by 1-6 digits.
+# Rider IDs and pre-registration IDs are issued from the tour's ID_SEQUENCE
+# format (see id_sequence.py); the exact prefix/padding is checked at issue time.
+PARTICIPANT_ID_PATTERN = re.compile(r"^([A-Z]{1,4})([0-9]{1,6})$")
 
-    Args:
-        rider_id: Rider ID to validate
+
+def validate_rider_id(rider_id: str, field_name: str = "riderId") -> None:
+    """
+    Validate a tour participant ID (Rider ID or pre-registration ID).
+
+    Accepts any configured ID_SEQUENCE format: 1-4 uppercase letters followed by
+    1-6 digits whose numeric value is at least 1 (e.g. R1, R57, R007, P12).
 
     Raises:
         ValidationError: If format is invalid
     """
-    if not re.match(r"^R([1-9]\d{0,2})$", rider_id):
+    match = (
+        PARTICIPANT_ID_PATTERN.match(rider_id or "")
+        if isinstance(rider_id, str)
+        else None
+    )
+    if not match or int(match.group(2)) < 1:
         raise ValidationError(
-            f"Invalid Rider ID format: {rider_id}. Expected format: R1, R2, R57, R102",
-            {"field": "riderId", "value": rider_id},
-        )
-
-    # Extract numeric part and validate range
-    num = int(rider_id[1:])
-    if num < 1 or num > 999:
-        raise ValidationError(
-            f"Rider ID number out of range: {num}. Must be between 1 and 999",
-            {"field": "riderId", "value": rider_id},
+            f"Invalid ID format: {rider_id}. Expected 1-4 uppercase letters followed "
+            "by a number, e.g. R1, R57, P12",
+            {"field": field_name, "value": rider_id},
         )
 
 

@@ -15,6 +15,7 @@ INSERT_ONLY_CONFIG_TYPES = {
     "HOTEL_UPLOAD",
     "ID_CODE_FORMAT",
     "ID_CODE_TYPE",
+    "ID_SEQUENCE",
     "LOV",
     "NOTIFICATION",
     "RIDER_PROFILE_ATTRIBUTE",
@@ -2570,6 +2571,35 @@ def build_seed_items(updated_by):
                 ],
             ),
         ]
+    )
+
+    items.append(
+        {
+            "configType": "ID_SEQUENCE",
+            "configId": "DEFAULT",
+            "enabled": True,
+            "description": (
+                "Default pre-registration ID and Rider ID formats for all tours. "
+                "Override per tour with configId TOUR#<tourId>."
+            ),
+            "version": 1,
+            "updatedAt": now,
+            "updatedBy": updated_by,
+            "config": {
+                "PRE_REGISTRATION": {
+                    "prefix": "P",
+                    "startAt": 1,
+                    "maxValue": 999,
+                    "padLength": 0,
+                },
+                "RIDER": {
+                    "prefix": "R",
+                    "startAt": 1,
+                    "maxValue": 999,
+                    "padLength": 0,
+                },
+            },
+        }
     )
 
     items.extend(_build_profile_sections(now, updated_by))

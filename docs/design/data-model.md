@@ -1,5 +1,5 @@
 # Data model
-_Last updated: 2026-10-01_
+_Last updated: 2026-12-10_
 
 ## Table strategy
 
@@ -8,17 +8,17 @@ The backend uses two DynamoDB scopes:
 - **Shared tables** are created and managed by the deployed SAM stack. They hold data shared across tours.
 - **Tour-specific tables** are created at runtime for each tour using the naming pattern `{stack}-{TableType}-{tourId}`. This keeps operational data isolated by tour.
 
-Tour provisioning creates or repairs the complete set of **13** tour-specific table types. The table inventory is defined by `TOUR_TABLE_TYPES` in `src/layers/common/models.py` and the provisioning specifications in `src/layers/common/tour_provisioning.py`.
+Tour provisioning creates or repairs the complete set of **14** tour-specific table types. The table inventory is defined by `TOUR_TABLE_TYPES` in `src/layers/common/models.py` and the provisioning specifications in `src/layers/common/tour_provisioning.py`.
 
 ## Shared tables
 
 | Table | Key | Purpose |
 |---|---|---|
 | `RiderProfile` | `profileId` | Tour-independent rider identity and profile attributes |
-| `RiderTours` | `profileId` + `tourId`; GSI `TourStatusIndex` on `tourId` + `status` | Rider participation lifecycle for each tour |
+| `RiderTours` | `profileId` + `tourId`; GSI `TourStatusIndex` on `tourId` + `status` | Rider participation lifecycle for each tour, written by the [tour registration](tour-registration.md) workflow: `status` (applicant status), `preRegistrationId`, `riderId` (once allocated), milestone dates `appliedOn`, `confirmedOn`, `tourFeePaidOn`, `registeredOn`, `withdrawnOn` |
 | `RiderCognitoUser` | `cognitoUserName` | Maps a rider Cognito identity to a profile |
-| `TourMaster` | `tourId`; GSI `StatusIndex` on `status` | Tour registry and lifecycle |
-| `AppConfig` | `configType` + `configId` | Shared application, ID-code, artifact, hotel-upload, notification, and profile configuration |
+| `TourMaster` | `tourId`; GSI `StatusIndex` on `status` | Tour registry and lifecycle. Registration fields: `registrationOpen`, `registrationEventId` (maintained by `APPLICANT` occurrence start/complete/cancel), ID counters `preRegistrationSeq`, `riderSeq`, and the locked ID format `idSequenceConfig` / `idSequenceLockedAt` |
+| `AppConfig` | `configType` + `configId` | Shared application, ID-code, ID-sequence (`ID_SEQUENCE`), artifact, hotel-upload, notification, and profile configuration |
 | `NotificationRule` | `ruleId` | Notification rules and message templates |
 | `RiderNotification` | `audience` + `sk` | Rider notification inbox and read state |
 | `MgmtNotification` | `audience` + `sk` | Management notification inbox and read state |
@@ -31,7 +31,7 @@ The shared table resources and their indexes, billing mode, streams, TTL setting
 
 | Table type | Purpose |
 |---|---|
-| `TourRider` | Rider enrollment and tour-specific rider state |
+| `TourRider` | Rider enrollment and tour-specific rider state; GSI `ProfileIdIndex`. Rows created by Rider ID allocation also store `preRegistrationId` |
 | `Ride` | Ride schedules, stages, and ride state |
 | `CheckIn` | Ride check-in records |
 | `User` | Tour-scoped staff assignments |
@@ -44,11 +44,12 @@ The shared table resources and their indexes, billing mode, streams, TTL setting
 | `EventRegistration` | Occurrence/rider registrations; partition key `occurrenceId`, sort key `riderId`, GSI `RiderIdIndex` |
 | `Hotel` | Tour hotel records |
 | `RoomAllocation` | One rider's room allocation for one stay date |
+| `TourApplicant` | Tour registration applicants; partition key `preRegistrationId`, GSIs `ProfileIdIndex` (`profileId`) and `StatusIndex` (`status` + `appliedAt`). Holds `status`, `statusHistory` (last 50), milestone timestamps, `riderId` once allocated, and `activityInputs` (latest input snapshot per activity) |
 
-The stack name and tour ID are part of each physical table name. The tour-specific partition keys do not need a redundant tour ID because each table belongs to one tour. Event, notification, artifact, and profile-specific details are documented in their respective [design pages](events.md), [notifications](notifications.md), [artifacts](artifacts.md), and [rider profile schema](rider-profile-schema.md).
+The stack name and tour ID are part of each physical table name. The tour-specific partition keys do not need a redundant tour ID because each table belongs to one tour. For `APPLICANT` events, `EventActivityLogs` keeps the attribute name `riderId` but stores the pre-registration ID; each record stores `participantType` (`APPLICANT` or `TOUR_RIDER`), and effect records add `statusBefore`, `statusAfter`, `decision`, `allocatedRiderId` and `inputs`. Event, notification, artifact, and profile-specific details are documented in their respective [design pages](events.md), [notifications](notifications.md), [artifacts](artifacts.md), and [rider profile schema](rider-profile-schema.md).
 
 ## Provisioning and lifecycle
 
-Tour tables are provisioned by `scripts/provision_tour.py` / `make provision-tour` or by the tour APIs. `PUT /v1/tours/{tourId}/provision` idempotently repairs a provisioned tour by creating missing table types, including `EventRegistration`, without changing the tour record's `provisionedAt` value. Archive export and deletion iterate the same table inventory. Provisioning and cleanup behavior is implemented in `src/layers/common/tour_provisioning.py`, `scripts/provision_tour.py`, and `scripts/cleanup_tour_tables.py`.
+Tour tables are provisioned by `scripts/provision_tour.py` / `make provision-tour` or by the tour APIs. `PUT /v1/tours/{tourId}/provision` idempotently repairs a provisioned tour by creating missing table types, including `EventRegistration` and `TourApplicant`, without changing the tour record's `provisionedAt` value. Archive export and deletion iterate the same table inventory. Provisioning and cleanup behavior is implemented in `src/layers/common/tour_provisioning.py`, `scripts/provision_tour.py`, and `scripts/cleanup_tour_tables.py`.
 
 See the [API reference](api-reference.md#tours) for provisioning request semantics and the [deployment guide](../guides/deployment.md#after-deployment-provisioning-a-tour) for operator steps.

@@ -1,17 +1,23 @@
 # Events and hotel logistics requirements
-_Last updated: 2026-10-01_
+_Last updated: 2026-12-10_
 
 This document is the source of truth for backend requirements for non-ride event activities, baggage handling, and hotel allocations.
 
 ## Event activities
 
 - The backend must support configurable events, dated occurrences, ordered activities, and activity records without requiring code changes for new event or activity names and sequences.
-- The initial use cases are tour-day registration and baggage loading/unloading.
+- The initial use cases are tour-day registration, baggage loading/unloading and the pre-tour [registration workflow](tour-registration.md).
 - Each activity must be able to declare whether it is enabled, mandatory, sequence constrained, eligible for opt-out, and restricted to assigned users. It may define the accepted configured ID-code types and any variant choices or prerequisites.
 - Organizers must be able to adjust applicable activity settings for an individual occurrence without changing the shared event definition.
 - Event scans must resolve to the existing rider identity using configured ID-code types; the backend must not introduce a separate baggage ID or allocation identity.
 - Event definition, occurrence, and scan operations must be independently authorized. See the authoritative [RBAC design](../design/rbac.md).
-- Event definitions support `registrationEnabled` and `selfServiceAllowed`, both defaulting to `false`; self-service permission resolves override → occurrence → activity → event → false. Occurrence `selfServiceAllowed` may be set to `null` on create/update to leave it unset and inherit from the activity or event.
+- Event definitions support `registrationEnabled` and `selfServiceAllowed`, both defaulting to `false`.
+- Self-service follows a **gate model**: an activity allows self-service in an occurrence only when no level (event, activity, occurrence, occurrence activity override) is explicitly `false`, the activity effect is not staff-only, and the activity value — or the event value when the activity value is unset — is `true`. Occurrence and override values can switch self-service off but never on. `selfServiceAllowed` may be `null` at any level to leave it unset.
+- Event definitions require `startDate` and `endDate` (definitions created earlier are accepted without them). Occurrences require `startDate` and `endDate` (multi-day) inside the event dates; `date` remains the occurrence start date.
+- Activities may define a window (`opensOn`/`closesOn`) inside the event dates; an occurrence activity override may change it. The effective window is clipped to the occurrence dates.
+- Organizers start and end occurrences manually. The backend rejects starting an occurrence outside its dates, and records outside the activity window (staff records use the record timestamp date; rider self-service uses the current UTC date).
+- Events have a `participantScope`: `TOUR_RIDER` (default, the tour's riders) or `APPLICANT` (riders applying for the tour; see [Tour registration requirements](tour-registration.md)). `APPLICANT` events use no ID types, QR codes or event registration, and run only on a provisioned `PLANNING` tour.
+- Activities may declare an `effect` (default `NONE`). `CAPTURE_INPUT` with `inputFields` is allowed in both scopes; `CREATE_PARTICIPANT`, `SET_STATUS`, `WITHDRAW_PARTICIPANT` and `ALLOCATE_RIDER_ID` only on `APPLICANT` events. `SET_STATUS` and `ALLOCATE_RIDER_ID` are always staff-only. A record with an effect is written atomically with the participant change, and records that changed a participant cannot be cancelled.
 - With registration enabled, riders register for a PLANNED occurrence and staff/rider recording is blocked for unregistered riders. With registration disabled, on-tour riders except `EXITED`/`WITHDRAWN` count as registered.
 - Rider registration and self-record APIs derive identity from the signed-in Rider API caller. Self-records omit QR/type-code data and reuse shared sequence, prerequisite, opt-out, variant, duplicate, and cancel rules.
 

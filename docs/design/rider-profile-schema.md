@@ -1,5 +1,5 @@
 # Rider profile schema
-_Last updated: 2026-09-29_
+_Last updated: 2026-12-10_
 
 ## Configuration model
 
@@ -24,6 +24,10 @@ Profile updates merge submitted values into the existing profile. Unsubmitted va
 ## Identity and access
 
 Rider profiles are keyed by `profileId` and are separate from tour-scoped rider records. On the Rider API, `src/layers/common/ownership.py` resolves the caller's profile through the `RiderCognitoUser` mapping and enforces ownership before reading or writing profile data. Ownership failures return `PROFILE_ACCESS_DENIED`. Staff responses use the configured visibility rules; medical or otherwise sensitive data is not returned to unauthorized staff.
+
+### Personal-code administration
+
+`personalCode` is an administrator-only attribute. Besides the generic profile update (which re-validates every required attribute), administrators use `GET /v1/admin/riders/profiles` and `PUT /v1/admin/riders/profile/{profileId}/personal-code` (permission `PERSONAL_CODE_MANAGE`, ADMINISTRATOR only). The search returns a minimal projection (`profileId`, `name`, `email`, `personalCode`, `updatedAt`, `missingPersonalCode`) and can filter by text, missing code or tour. The update changes only `personalCode`: the value is upper-cased, checked against `^[A-Z0-9]{1,20}$` and the length of the enabled `SUBSTRING` `ID_CODE_FORMAT`, checked for uniqueness through `PersonalCodeIndex`, and written conditionally on the value read (`409 PROFILE_CHANGED` on a concurrent change). `personalCodeUpdatedAt`/`personalCodeUpdatedBy` are stored. Shared helpers are in `src/layers/common/personal_code_admin.py`.
 
 The profile picture is represented by an S3 key on the profile. File/image attribute uploads use a profile-scoped key prefix and presigned URLs.
 

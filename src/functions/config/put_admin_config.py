@@ -1,4 +1,4 @@
-"""Admin-only AppConfig writer for rider profile configuration."""
+"""Admin-only AppConfig writer for rider profile configuration and ID sequences."""
 
 import sys
 
@@ -22,13 +22,24 @@ from profile_schema import (
     get_definitions,
     ProfileSchemaError,
 )
+from validation import ValidationError
+from id_sequence import (
+    ID_SEQUENCE_CONFIG_TYPE,
+    IdSequenceError,
+    validate_admin_item,
+)
 
 sys.path.insert(0, "/opt/python")
 
 
 logger = get_logger(__name__)
 
-_ALLOWED_TYPES = {"RIDER_PROFILE_ATTRIBUTE", "RIDER_PROFILE_SECTION", "LOV"}
+_ALLOWED_TYPES = {
+    "RIDER_PROFILE_ATTRIBUTE",
+    "RIDER_PROFILE_SECTION",
+    "LOV",
+    ID_SEQUENCE_CONFIG_TYPE,
+}
 
 
 def _jwt_sub(event):
@@ -128,7 +139,22 @@ def lambda_handler(event, context):
             "updatedBy": _jwt_sub(event) or "unknown",
         }
 
-        _validate_entry(config_type, entry, existing)
+        if config_type == ID_SEQUENCE_CONFIG_TYPE:
+            try:
+                entry["config"] = validate_admin_item(config_id, entry["config"])
+            except ValidationError as exc:
+                return error_response(
+                    "VALIDATION_ERROR",
+                    exc.message,
+                    status_code=400,
+                    details=exc.details,
+                )
+            except IdSequenceError as exc:
+                return error_response(
+                    exc.code, exc.message, status_code=exc.status_code
+                )
+        else:
+            _validate_entry(config_type, entry, existing)
 
         try:
             put_item(

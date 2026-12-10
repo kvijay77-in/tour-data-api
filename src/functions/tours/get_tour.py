@@ -9,6 +9,7 @@ from self_service_policy import apply_tour_defaults
 from response import success_response, not_found_response, bad_request_response
 from handler_utils import api_handler
 from dynamodb_utils import get_item
+from id_sequence import tour_sequence_summary
 from validation import validate_tour_id, ValidationError
 
 sys.path.insert(0, "/opt/python")
@@ -47,4 +48,7 @@ def lambda_handler(event, context):
         return not_found_response("Tour", tour_id)
 
     logger.info("Found tour: %s", tour_id)
-    return success_response(apply_tour_defaults(tour))
+    result = apply_tour_defaults(tour)
+    result.update(tour_sequence_summary(tour))
+    result["registrationOpen"] = tour.get("registrationOpen") is True
+    return success_response(result)
