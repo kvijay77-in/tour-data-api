@@ -1,5 +1,5 @@
 # API reference
-_Last updated: 2026-10-01_
+_Last updated: 2026-12-10_
 
 [← Architecture](architecture.md)
 
@@ -62,6 +62,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Tours | PUT | `/v1/tours` | Update tour and optionally provision it for the first time | [Tours](#tours) | [Example](#update-tour) | ✅ | ❌ |
 | Tours | PUT | `/v1/tours/{tourId}/provision` | Re-provision missing tour tables | [Tours](#tours) | [Example](#re-provision-tour-tables) | ✅ | ❌ |
 | Tours | POST | `/v1/tours/{tourId}/archive` | Archive tour | [Tours](#tours) | [Example](#archive-tour) | ✅ | ❌ |
+| Tours | GET | `/v1/tours/registration-open` | List tours open for registration | [Tour Registration](#tour-registration) | [Example](#list-tours-open-for-registration) | ❌ | ✅ |
 | Riders | POST | `/v1/riders/profile` | Create rider profile | [Riders](#riders) | [Example](#create-rider-profile) | ❌ | ✅ |
 | Riders | POST | `/v1/riders/profile/{profileId}` | Create rider profile | [Riders](#riders) | [Example](#create-rider-profile-with-path-profileid) | ❌ | ✅ |
 | Riders | GET | `/v1/riders/link/{cognitoUserName}` | Get linked profile ID for a Cognito username | [Riders](#riders) | [Example](#get-cognito-link) | ❌ | ✅ |
@@ -75,7 +76,6 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Riders | GET | `/v1/riders/profile/{profileId}/picture` | Get profile picture download URL | [Riders](#riders) | [Example](#get-profile-picture-download-url) | ❌ | ✅ |
 | Riders | GET | `/v1/tours/{tourId}/riders` | List tour riders | [Riders](#riders) | [Example](#list-tour-riders) | ✅ | ❌ |
 | Riders | GET | `/v1/tours/{tourId}/riders/names` | List tour riders with riderId, name, and personalCode | [Riders](#riders) | [Example](#list-tour-rider-names) | ✅ | ❌ |
-| Riders | POST | `/v1/tours/{tourId}/riders` | Register rider for tour | [Riders](#riders) | [Example](#register-tour-rider) | ✅ | ❌ |
 | Riders | GET | `/v1/tours/{tourId}/riders/{riderId}` | Get tour rider | [Riders](#riders) | [Example](#get-tour-rider) | ✅ | ❌ |
 | Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit` | Mark rider as exited from tour | [Riders](#riders) | [Example](#exit-rider) | ✅ | ❌ |
 | Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit/cancel` | Cancel rider exit and restore previous status | [Riders](#riders) | [Example](#cancel-rider-exit) | ✅ | ❌ |
@@ -136,6 +136,9 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/reconciliation` | Get event reconciliation payload | [Events](#events) | [Example](#get-event-reconciliation) | ✅ | ❌ |
 | Events | GET | `/v1/tours/{tourId}/events/bootstrap` | Get caller-aware event bootstrap payload | [Events](#events) | [Example](#get-event-bootstrap) | ✅ | ✅ |
 | Events | GET | `/v1/tours/{tourId}/riders/{riderId}/events/progress` | Get rider event progress | [Events](#events) | [Example](#get-rider-event-progress) | ✅ | ✅ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants` | List tour applicants | [Tour Registration](#tour-registration) | [Example](#list-tour-applicants) | ✅ | ❌ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants/{preRegistrationId}` | Get tour applicant | [Tour Registration](#tour-registration) | [Example](#get-tour-applicant) | ✅ | ❌ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants/me` | Get the signed-in rider's application | [Tour Registration](#tour-registration) | [Example](#get-my-application) | ❌ | ✅ |
 | Hotels | GET | `/v1/tours/{tourId}/hotels` | List hotels | [Hotels](#hotels) | [Example](#list-hotels) | ✅ | ❌ |
 | Hotels | POST | `/v1/tours/{tourId}/hotels` | Create hotel | [Hotels](#hotels) | [Example](#create-hotel) | ✅ | ❌ |
 | Hotels | PUT | `/v1/tours/{tourId}/hotels/{hotelId}` | Update hotel | [Hotels](#hotels) | [Example](#update-hotel) | ✅ | ❌ |
@@ -158,7 +161,9 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Admin UserMgmt | POST | `/v1/admin/usermgmt/users/{cognitoUserId}/disable` | Disable Cognito user | [Admin User Management](#admin-user-management) | [Example](#disable-managed-user) | ✅ | ❌ |
 | Admin UserMgmt | DELETE | `/v1/admin/usermgmt/users/{cognitoUserId}` | Delete Cognito user | [Admin User Management](#admin-user-management) | [Example](#delete-managed-user) | ✅ | ❌ |
 | Admin UserMgmt | PUT | `/v1/admin/usermgmt/users/{cognitoUserId}` | Update Cognito profile and roles | [Admin User Management](#admin-user-management) | [Example](#update-managed-user) | ✅ | ❌ |
-| Admin Profile Config | GET | `/v1/admin/config/{configType}` | List rider profile configuration entries | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
+| Admin Profile Config | GET | `/v1/admin/config/{configType}` | List rider profile and ID sequence configuration entries | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
+| Admin Riders | GET | `/v1/admin/riders/profiles` | Search rider profiles for personal-code administration | [Tour Registration](#tour-registration) | [Example](#search-rider-profiles) | ✅ | ❌ |
+| Admin Riders | PUT | `/v1/admin/riders/profile/{profileId}/personal-code` | Set or clear a profile's personal code | [Tour Registration](#tour-registration) | [Example](#update-personal-code) | ✅ | ❌ |
 | Admin Profile Config | PUT | `/v1/admin/config/{configType}/{configId}` | Create or update a rider profile configuration entry | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
 | Notifications | POST | `/v1/notifications/devices` | Register/refresh current user device token | [Notifications](#notifications) | [Example](#register-device) | ✅ | ✅ |
 | Notifications | DELETE | `/v1/notifications/devices/{token}` | Delete current user device token | [Notifications](#notifications) | [Example](#delete-device) | ✅ | ✅ |
@@ -166,7 +171,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Notifications | GET | `/v1/notifications/unread-count` | Get unread count | [Notifications](#notifications) | [Example](#get-unread-count) | ✅ | ✅ |
 | Notifications | PUT | `/v1/notifications/read` | Mark inbox as read up to timestamp | [Notifications](#notifications) | [Example](#mark-notifications-read) | ✅ | ✅ |
 | Notifications | POST | `/v1/notifications` | Trigger manual announcement via rule | [Notifications](#notifications) | [Example](#create-notification-manual-announce) | ✅ | ❌ |
-| Notifications | POST | `/v1/notifications/reminders` | Trigger reminder to riders who have not started ride/event check-in | [Notifications](#notifications) | [Example](#send-check-in-reminder) | ✅ | ❌ |
+| Notifications | POST | `/v1/notifications/reminders` | Trigger a ride, event or applicant-activity reminder | [Notifications](#notifications) | [Example](#send-check-in-reminder) | ✅ | ❌ |
 | Notifications | GET | `/v1/admin/notification-rules` | List notification rules | [Notifications](#notifications) | [Example](#list-notification-rules) | ✅ | ❌ |
 | Notifications | GET | `/v1/admin/notification-rules/{ruleId}` | Get notification rule | [Notifications](#notifications) | [Example](#get-notification-rule) | ✅ | ❌ |
 | Notifications | POST | `/v1/admin/notification-rules` | Create notification rule | [Notifications](#notifications) | [Example](#create-notification-rule) | ✅ | ❌ |
@@ -189,11 +194,11 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
 | `GET /v1/tours/active` | None | None | None | No body required; returns all ACTIVE tours as `{ "tours": [...], "count": N }` (same structure as `GET /v1/tours`); returns `404 NO_ACTIVE_TOUR` when none are active; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
-| `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
+| `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage), `registrationOpen`, `idSequenceLocked`, `preRegistrationSeq` and `riderSeq` (read-only) |
 | `GET /v1/tours` | None | `status` (optional) | None | `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
-| `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 13 tour tables only when `true`; successful provisioning sets `provisionedAt` |
-| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 13 tables and sets `provisionedAt`; repeat provisioning is rejected |
-| `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration`; does not modify TourMaster, including `provisionedAt` |
+| `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 14 tour tables only when `true`; successful provisioning sets `provisionedAt` |
+| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 14 tables and sets `provisionedAt`; repeat provisioning is rejected |
+| `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration` and `TourApplicant`; does not modify TourMaster, including `provisionedAt` |
 | `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE` or `COMPLETED`; ARCHIVED cannot be archived again |
 
 #### Riders
@@ -213,7 +218,6 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | `GET /v1/riders/profile/{profileId}/picture` | `profileId` (required) | `expiresIn` (optional) | None | `profileId` must exist and have `photoS3Key` set, else `404`; `expiresIn` is an integer between 60 and 3600 seconds, default 300; returns presigned `downloadUrl` |
 | `GET /v1/tours/{tourId}/riders` | `tourId` (required) | None | None | `tourId` format rule |
 | `GET /v1/tours/{tourId}/riders/names` | `tourId` (required) | None | None | Returns lightweight list with `riderId`, `name`, and `personalCode`; requires authenticated user with `READ` permission |
-| `POST /v1/tours/{tourId}/riders` | `tourId` (required) | None | Required: `profileId`; Optional: `riderId, experienceLevel, medicalConditions, specialRequirements` | Tour exists with status `PLANNING/ACTIVE`; profile exists; duplicate profile registration rejected (`ALREADY_REGISTERED`); new registrations get `status=PENDING`; generates temporary riderId `PENDING-<first 8 chars of profileId>` if omitted |
 | `GET /v1/tours/{tourId}/riders/{riderId}` | `tourId, riderId` (required) | None | None | `tourId` format; `riderId` format `R1..R999` |
 | `POST /v1/tours/{tourId}/riders/{riderId}/exit` | `tourId, riderId` (required) | None | Required: `baggageDisposition`; Optional: `note` | Updates existing row only; sets `status=EXITED`, `prevStatus=<previous status>`, `exitedAt`, `exitedBy`, and `updatedAt`; `baggageDisposition` must be `RETAINED` or `WITH_RIDER` (else `400 BAGGAGE_DISPOSITION_REQUIRED`); `note` is stored as `baggageExitNote`; returns `409 RIDER_ALREADY_EXITED` when already exited; requires `RIDER_EXIT` permission (`ADMINISTRATOR` and `SUPER_USER` only) |
 | `POST /v1/tours/{tourId}/riders/{riderId}/exit/cancel` | `tourId, riderId` (required) | None | None | Valid only when current status is `EXITED`; restores `status` from `prevStatus`; removes `prevStatus`, `exitedAt`, `exitedBy`, and associated baggage-exit metadata; returns `400 INVALID_EXIT_CANCEL_INVOCATION` for non-EXITED status; requires `RIDER_EXIT` permission (`ADMINISTRATOR` and `SUPER_USER` only) |
@@ -226,30 +230,70 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 |---|---|---|---|---|
 | `GET /v1/tours/{tourId}/events` | `tourId` (required) | None | None | Requires `READ`; returns all event definitions for the tour |
 | `GET /v1/tours/{tourId}/events/{eventId}` | `tourId, eventId` (required) | None | None | Requires `READ`; `eventId` format `EVT-...`; returns `404 EVENT_NOT_FOUND` when absent |
-| `POST /v1/tours/{tourId}/events` | `tourId` (required) | None | Required: `eventId, eventName, eventType, location, sequenceEnforced, defaultAllowedTypeCodes, activities`; Optional: `registrationEnabled` and `selfServiceAllowed` (both default `false`), `notificationConfig` | Requires `EVENT_MANAGE`; both flags must be JSON booleans when supplied; `eventType` in `SINGLE, REPEATING`; each activity requires `activityId, name, sequenceNo` (optional `enabled, mandatory, allowedTypeCodes, allowOptOut, prerequisiteActivityIds, restrictToAssignedUsers, variantOptions, notes, selfServiceAllowed`); activity `selfServiceAllowed` must be boolean when supplied; effective activity permission resolves occurrence activity override → occurrence → activity → event → `false`; validates event/activity IDs, allowed type codes (must be enabled `ID_CODE_TYPE` config), and ascending `sequenceNo`; duplicate event IDs rejected; unknown legacy fields are ignored and never stored |
-| `PUT /v1/tours/{tourId}/events/{eventId}` | `tourId, eventId` (required) | None | Optional: `eventName, eventType, location, sequenceEnforced, registrationEnabled, selfServiceAllowed, defaultAllowedTypeCodes, activities` | Requires `EVENT_MANAGE`; supplied flags must be booleans; same event/activity validations and self-service resolution as create for supplied fields; unknown legacy fields are ignored and never stored |
-| `GET /v1/tours/{tourId}/events/{eventId}/occurrences` | `tourId, eventId` (required) | `date` (optional), `status` (optional) | None | Requires `READ`; lists occurrences for the event, filterable by date and status |
+| `POST /v1/tours/{tourId}/events` | `tourId` (required) | None | Required: `eventId, eventName, eventType, location, sequenceEnforced, defaultAllowedTypeCodes, activities, startDate, endDate`; Optional: `registrationEnabled` and `selfServiceAllowed` (both default `false`), `participantScope` (`TOUR_RIDER` default, or `APPLICANT`), `notificationConfig` | Requires `EVENT_MANAGE`; both flags must be JSON booleans when supplied; `endDate >= startDate`; `eventType` in `SINGLE, REPEATING`; each activity requires `activityId, name, sequenceNo` (optional `enabled, mandatory, allowedTypeCodes, allowOptOut, prerequisiteActivityIds, restrictToAssignedUsers, variantOptions, notes, selfServiceAllowed, effect, decisionOptions, eligibleStatuses, inputFields, opensOn, closesOn, notifyOnRecordRuleId`); activity `selfServiceAllowed` is a boolean or `null`; effective permission uses the gate model (any explicit `false` at event, activity, occurrence or override denies; staff-only effects deny; otherwise the activity value, else the event value, must be `true`); activity windows must fall inside the event dates; see [Activity extensions](#activity-extensions) for effect, input and `APPLICANT` rules; validates event/activity IDs, allowed type codes (must be enabled `ID_CODE_TYPE` config), and ascending `sequenceNo`; duplicate event IDs rejected; unknown legacy fields are ignored and never stored |
+| `PUT /v1/tours/{tourId}/events/{eventId}` | `tourId, eventId` (required) | None | Optional: `eventName, eventType, location, sequenceEnforced, registrationEnabled, selfServiceAllowed, defaultAllowedTypeCodes, activities, startDate, endDate, participantScope` | Requires `EVENT_MANAGE`; supplied flags must be booleans; same event/activity validations and self-service resolution as create for supplied fields; changing the dates returns `409 OCCURRENCES_OUTSIDE_RANGE` when an open occurrence would fall outside them; unknown legacy fields are ignored and never stored |
+| `GET /v1/tours/{tourId}/events/{eventId}/occurrences` | `tourId, eventId` (required) | `date` (optional), `status` (optional), `activeOn` (optional `YYYY-MM-DD`) | None | Requires `READ`; lists occurrences for the event, filterable by start date, status, and `activeOn` (occurrences whose `startDate..endDate` covers the date); every item returns `startDate` and `endDate` (older occurrences read as one-day windows) |
 | `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `READ`; `occurrenceId` format `EVT-...#YYYY-MM-DD#seq` |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences` | `tourId, eventId` (required) | None | Required: `date, seq`; Optional: `selfServiceAllowed, linkedOccurrenceRef` | Requires `EVENT_OCCURRENCE_MANAGE`; `selfServiceAllowed` accepts a boolean or `null`; omitted or `null` leaves it unset (inherit from activity/event); duplicate occurrence rejected; `activityOverrides` cannot be set on create — use the activity-overrides endpoint below after the occurrence exists |
-| `PUT /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | `tourId, eventId, occurrenceId` (required) | None | Optional: `selfServiceAllowed, linkedOccurrenceRef` only | Requires `EVENT_OCCURRENCE_MANAGE`; supplied `selfServiceAllowed` accepts a boolean or `null` (remove stored override and inherit from activity/event); omission preserves the current value; rejects with `409 OCCURRENCE_CLOSED` when the occurrence is `COMPLETED`/`CANCELLED`; does not accept `date`, `seq`, or `activityOverrides` |
-| `GET/PUT /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | `tourId, eventId, occurrenceId` (required) | None | For PUT: `activityId` (required); Optional: `enabled, selfServiceAllowed, skipped, allowedTypeCodes, note` | GET requires `READ`; PUT is a single-activity upsert (not a full-list replace) requiring `EVENT_OCCURRENCE_MANAGE`; nullable `selfServiceAllowed` clears that override; omitting all optional fields removes the override entry |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/start` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `ACTIVE`; `startedAt` is always server-set, no client override |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/complete` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `COMPLETED`; `completedAt` is always server-set, no client override |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/cancel` | `tourId, eventId, occurrenceId` (required) | None | Optional: `cancelReason` | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `CANCELLED`; `cancelledAt` is always server-set, no client override |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records` | `tourId, eventId, occurrenceId` (required) | None | Required: `activityId, riderId, method, timestamp`; Optional: `typeCode, outcome, variantSelected` | Requires `EVENT_SCAN`; occurrence must be `ACTIVE`; when `registrationEnabled=true`, the rider must be registered or receives `403 RIDER_NOT_REGISTERED_FOR_EVENT`; `typeCode` is required unless `outcome=OPTED_OUT`; sequence and activity restrictions enforced |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records/{recordId}/cancel` | `tourId, eventId, occurrenceId, recordId` (required) | None | Optional: `cancelReason` | Requires `EVENT_SCAN`; retains the record and marks it cancelled with audit fields |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences` | `tourId, eventId` (required) | None | Required: `startDate, endDate, seq` (`date` is accepted as the start date; when sent with `startDate` it must match); Optional: `selfServiceAllowed, linkedOccurrenceRef` | Requires `EVENT_OCCURRENCE_MANAGE`; `endDate >= startDate`, both inside the event dates; the occurrence key keeps `startDate` as `date`; `selfServiceAllowed` accepts a boolean or `null`; omitted or `null` leaves it unset (inherit from activity/event); duplicate occurrence rejected; `activityOverrides` cannot be set on create — use the activity-overrides endpoint below after the occurrence exists |
+| `PUT /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | `tourId, eventId, occurrenceId` (required) | None | Optional: `selfServiceAllowed, linkedOccurrenceRef, endDate` | Requires `EVENT_OCCURRENCE_MANAGE`; `endDate` cannot be cleared and must stay inside the event dates; supplied `selfServiceAllowed` accepts a boolean or `null` (remove stored override and inherit from activity/event); omission preserves the current value; rejects with `409 OCCURRENCE_CLOSED` when the occurrence is `COMPLETED`/`CANCELLED`; does not accept `date`, `seq`, or `activityOverrides` |
+| `GET/PUT /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | `tourId, eventId, occurrenceId` (required) | None | For PUT: `activityId` (required); Optional: `enabled, selfServiceAllowed, skipped, allowedTypeCodes, note, opensOn, closesOn, disabledInputOptions` | GET requires `READ`; `opensOn`/`closesOn` must fall inside the occurrence dates; `disabledInputOptions` maps a `SELECT`/`MULTI_SELECT` input key to option values switched off for this occurrence; PUT is a single-activity upsert (not a full-list replace) requiring `EVENT_OCCURRENCE_MANAGE`; nullable `selfServiceAllowed` clears that override; omitting all optional fields removes the override entry |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/start` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `ACTIVE`; today (UTC) must fall inside `startDate..endDate` or returns `409 OCCURRENCE_OUTSIDE_WINDOW`; `startedAt` is always server-set, no client override; for `APPLICANT` events updates `TourMaster.registrationOpen`/`registrationEventId` |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/complete` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `COMPLETED`; `completedAt` is always server-set, no client override; for `APPLICANT` events recomputes `TourMaster.registrationOpen` |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/cancel` | `tourId, eventId, occurrenceId` (required) | None | Optional: `cancelReason` | Requires `EVENT_OCCURRENCE_MANAGE`; occurrence transitions to `CANCELLED`; `cancelledAt` is always server-set, no client override; for `APPLICANT` events recomputes `TourMaster.registrationOpen` |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records` | `tourId, eventId, occurrenceId` (required) | None | Required: `activityId, method, timestamp`, and `participantId` (alias `riderId`) except for `CREATE_PARTICIPANT`; Optional: `typeCode, outcome, variantSelected, inputs`; `APPLICANT` events also: `profileId` (`CREATE_PARTICIPANT`), `decision` (`SET_STATUS`), `manualRiderId` (`ALLOCATE_RIDER_ID`), `note` | Requires `EVENT_SCAN`, or `APPLICANT_MANAGE` for `APPLICANT` events (see [Tour Registration](#tour-registration)); occurrence must be `ACTIVE`; the timestamp date must fall inside the activity window or returns `409 ACTIVITY_WINDOW_CLOSED`; `inputs` are validated against the activity `inputFields` (`422 INVALID_INPUT`); responses add `participantId`; when `registrationEnabled=true`, the rider must be registered or receives `403 RIDER_NOT_REGISTERED_FOR_EVENT`; `typeCode` is required unless `outcome=OPTED_OUT`; sequence and activity restrictions enforced |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records/{recordId}/cancel` | `tourId, eventId, occurrenceId, recordId` (required) | None | Optional: `cancelReason` | Requires `EVENT_SCAN`, or `APPLICANT_MANAGE` for `APPLICANT` events; retains the record and marks it cancelled with audit fields; records with an applicant effect, `statusAfter` or `allocatedRiderId` return `409 EFFECT_RECORD_NOT_CANCELLABLE`; cancelling the latest `CAPTURE_INPUT` record of an applicant removes its input snapshot |
 | `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | `tourId, eventId, occurrenceId` (required) | None | No body fields; `riderId` is resolved from the Rider API login | Requires Rider API `READ`; event registration must be enabled and occurrence `PLANNED`; returns `201` on create or `200` with the existing record when repeated |
 | `DELETE /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | `tourId, eventId, occurrenceId` (required) | None | No body fields; `riderId` is resolved from the Rider API login | Requires Rider API `READ`; same enabled/`PLANNED` checks as register; absent registration returns `404 REGISTRATION_NOT_FOUND` |
 | `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `EVENT_REGISTRATION_MANAGE`; returns registration items with rider name and audit fields; when registration is disabled returns `registrationEnabled: false`, count `0`, and an empty list |
 | `PUT /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | `tourId, eventId, occurrenceId, riderId` (required) | None | None | Requires `EVENT_REGISTRATION_MANAGE`; rider must be on the tour and not `EXITED`/`WITHDRAWN`; same enabled/`PLANNED` checks; writes `source: STAFF`; repeat registration returns the existing row |
 | `DELETE /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | `tourId, eventId, occurrenceId, riderId` (required) | None | None | Requires `EVENT_REGISTRATION_MANAGE`; same enabled/`PLANNED` checks; absent registration returns `404 REGISTRATION_NOT_FOUND` |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records` | `tourId, eventId, occurrenceId` (required) | None | Required: `activityId`; Optional: `timestamp, outcome` (default `COMPLETED`; `COMPLETED` or `OPTED_OUT`), `variantSelected` | Requires Rider API `SELF_CHECKIN`; caller identity supplies `riderId`; occurrence must be `ACTIVE`; calculated activity permission must be true; enabled registration requires a registration row; reuses staff record sequence, prerequisite, opt-out, variant, and duplicate validation; method is `SELF_SERVICE`, `typeCode` is absent and no allowed-ID-type lookup is performed |
-| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records/{recordId}/cancel` | `tourId, eventId, occurrenceId, recordId` (required) | None | Optional: `cancelReason` | Requires Rider API `SELF_CHECKIN`; record must belong to caller, occurrence must be `ACTIVE`, and calculated activity self-service permission must remain true; staff-created own records may also be cancelled |
-| `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `DASHBOARD`; aggregated occurrence dashboard payload (see [Get Event Dashboard](#get-event-dashboard)); `400` on invalid path IDs, `404 OCCURRENCE_NOT_FOUND`; supports `If-None-Match` and `304 Not Modified` |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records` | `tourId, eventId, occurrenceId` (required) | None | Required: `activityId`; Optional: `timestamp, outcome` (default `COMPLETED`; `COMPLETED` or `OPTED_OUT`), `variantSelected`, `inputs` | Requires Rider API `SELF_CHECKIN`; caller identity supplies `riderId` (for `APPLICANT` events the caller's pre-registration ID, or the caller's `profileId` for `CREATE_PARTICIPANT`); today (UTC) must fall inside the activity window; staff-only effects are never allowed; occurrence must be `ACTIVE`; calculated activity permission must be true; enabled registration requires a registration row; reuses staff record sequence, prerequisite, opt-out, variant, and duplicate validation; method is `SELF_SERVICE`, `typeCode` is absent and no allowed-ID-type lookup is performed |
+| `POST /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records/{recordId}/cancel` | `tourId, eventId, occurrenceId, recordId` (required) | None | Optional: `cancelReason` | Requires Rider API `SELF_CHECKIN`; record must belong to caller (applicants: their pre-registration ID), occurrence must be `ACTIVE`, and calculated activity self-service permission must remain true; staff-created own records may also be cancelled; effect records return `409 EFFECT_RECORD_NOT_CANCELLABLE` |
+| `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `DASHBOARD`; aggregated occurrence dashboard payload (see [Get Event Dashboard](#get-event-dashboard)); `400` on invalid path IDs, `404 OCCURRENCE_NOT_FOUND`; supports `If-None-Match` and `304 Not Modified`; for `APPLICANT` events participants are the tour's applicants (registered = not `WITHDRAWN`), `pending` counts only status-eligible applicants, the summary adds `participantScope` and `statusCounts`, and rider rows add `participantId`, `allocatedRiderId` and `statusLabel` |
 | `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard/progress` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `DASHBOARD`; lightweight refresh contract with `eventId`, `occurrenceId`, `records`, `cancelled`, `summary`, `dataVersion` (see [Get Event Dashboard Progress](#get-event-dashboard-progress)); excludes `event`, `occurrence` and `riders`; supports `If-None-Match` and `304 Not Modified` |
-| `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/reconciliation` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `DASHBOARD`; returns `loadedCount`, `unloadedCount`, and `missingRiderIds` (riders with a bag loaded but not unloaded); only non-cancelled, non-`OPTED_OUT` records with a `typeCode` at each occurrence's last enabled activity are counted; `400 NO_LINKED_OCCURRENCE` when the occurrence has no `linkedOccurrenceRef` |
-| `GET /v1/tours/{tourId}/events/bootstrap` | `tourId` (required) | None | None | Requires `READ`; event definitions include `registrationEnabled`; Rider API response adds caller `registered` per occurrence and calculated `selfServiceAllowed` per activity/occurrence |
+| `GET /v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/reconciliation` | `tourId, eventId, occurrenceId` (required) | None | None | Requires `DASHBOARD`; returns `400 NOT_APPLICABLE` for `APPLICANT` events; returns `loadedCount`, `unloadedCount`, and `missingRiderIds` (riders with a bag loaded but not unloaded); only non-cancelled, non-`OPTED_OUT` records with a `typeCode` at each occurrence's last enabled activity are counted; `400 NO_LINKED_OCCURRENCE` when the occurrence has no `linkedOccurrenceRef` |
+| `GET /v1/tours/{tourId}/events/bootstrap` | `tourId` (required) | None | None | Requires `READ`; event definitions include `registrationEnabled` and `participantScope`; returns occurrences whose `endDate` is today or later; each `activitySelfService` entry adds `opensOn`, `closesOn`, `windowOpen` and, for option inputs, `enabledInputOptions`; Rider API response adds caller `registered` per occurrence and calculated `selfServiceAllowed` per activity/occurrence; for `APPLICANT` occurrences the Rider API adds `participant` (`preRegistrationId, status, statusLabel, riderId`, or `null`) and per-activity `eligible`; a rider with no `TourRider` row receives only `APPLICANT` events and empty baggage/hotel data |
 | `GET /v1/tours/{tourId}/riders/{riderId}/events/progress` | `tourId, riderId` (required) | `eventId` (optional) | None | Requires `READ`; Rider API path `riderId` must match the caller or returns `403 NOT_OWN_DATA`; returns each non-cancelled record's `method` and effective registration status per occurrence |
+
+#### Activity extensions
+
+Optional activity fields (event create/update) used by the [tour registration](tour-registration.md) workflow and by `CAPTURE_INPUT` activities in either scope:
+
+| Field | Rules |
+|---|---|
+| `effect` | `NONE` (default, not stored), `CAPTURE_INPUT`, `CREATE_PARTICIPANT`, `SET_STATUS`, `WITHDRAW_PARTICIPANT`, `ALLOCATE_RIDER_ID`. All but `NONE`/`CAPTURE_INPUT` require `participantScope=APPLICANT`. `SET_STATUS` and `ALLOCATE_RIDER_ID` are staff-only. |
+| `decisionOptions` | `SET_STATUS` only, required: non-empty list of `{value, label, targetStatus}`; `value` 1-30 `A-Z0-9_`; `targetStatus` an applicant status. |
+| `eligibleStatuses` | `APPLICANT` only: applicant statuses that may record the activity (default: all except `REGISTERED`, `WITHDRAWN`). |
+| `inputFields` | Required for `CAPTURE_INPUT`; 1-10 of `{key, label, type, required, options, refAllowedStatuses, maxLength}`. `type` in `TEXT` (`maxLength` ≤ 2000, default 500), `SELECT`, `MULTI_SELECT` (`options` `{value, label}`, ≤ 30), `BOOLEAN`, `PARTICIPANT_REF` (`APPLICANT` only; value is another applicant's pre-registration ID whose status is in `refAllowedStatuses`). |
+| `opensOn`, `closesOn` | Optional `YYYY-MM-DD` activity window inside the event dates. |
+| `notifyOnRecordRuleId` | Optional notification rule sent to the participant's profile after a record (`APPLICANT` events). |
+
+Rules for `participantScope=APPLICANT`: `registrationEnabled` must be false; `defaultAllowedTypeCodes` and activity `allowedTypeCodes` must be empty; at most one `CREATE_PARTICIPANT` activity, which must have the lowest `sequenceNo` and no prerequisites. `participantScope` cannot change once the event has occurrences (`409 SCOPE_LOCKED`). Repeatable effects (`SET_STATUS`, `CAPTURE_INPUT`) skip the duplicate-record check. `OPTED_OUT` is accepted only for `NONE` or `CAPTURE_INPUT` activities with `allowOptOut`.
+
+#### Tour Registration
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `GET /v1/tours/registration-open` | None | None | None | Rider API, requires `READ`; returns `{tours, count}` for provisioned `PLANNING` tours with `registrationOpen=true` (`tourId, name, description, startDate, endDate, status, registrationEventId`), sorted by `startDate` |
+| `GET /v1/tours/{tourId}/applicants` | `tourId` (required) | `status`, `search` (≤ 100 chars; name, email, personal code, pre-registration or Rider ID), `limit` (1-100, default 50), `nextToken` | None | TourDataApi, requires `APPLICANT_MANAGE`; returns `tourId, items, count, total, statusCounts, nextToken`; items omit `statusHistory` and add `statusLabel, name, email, personalCode, missingPersonalCode, participantRefs` (`{eventId, activityId, fieldKey, value, mutual}`) |
+| `GET /v1/tours/{tourId}/applicants/{preRegistrationId}` | `tourId, preRegistrationId` (required) | None | None | TourDataApi, requires `APPLICANT_MANAGE`; full applicant including `statusHistory`; `404 APPLICANT_NOT_FOUND` |
+| `GET /v1/tours/{tourId}/applicants/me` | `tourId` (required) | None | None | Rider API, requires `READ`; the caller's applicant row (resolved from the login); audit actor fields are removed and `statusHistory` keeps `status, at, source, eventId, activityId, decision`; `404 APPLICATION_NOT_FOUND` when the caller has not applied |
+| `GET /v1/admin/riders/profiles` | None | `search` (≤ 100 chars; name, email, code), `missingPersonalCode` (`true`/`false`), `tourId` (applicants and riders of one tour), `limit` (1-100, default 50), `nextToken` | None | TourDataApi, requires `PERSONAL_CODE_MANAGE` (ADMINISTRATOR); returns `{items, count, nextToken}`; items contain only `profileId, name, email, personalCode, updatedAt, missingPersonalCode` |
+| `PUT /v1/admin/riders/profile/{profileId}/personal-code` | `profileId` (required) | None | Required: `personalCode` (string, or `null`/empty to clear) | TourDataApi, requires `PERSONAL_CODE_MANAGE`; upper-cased and trimmed; `^[A-Z0-9]{1,20}$` and, when an enabled `SUBSTRING` `ID_CODE_FORMAT` exists, its length; unique (`409 PERSONAL_CODE_ALREADY_EXISTS`); written conditionally on the code read (`409 PROFILE_CHANGED`); sets `personalCodeUpdatedAt/By`; `404 PROFILE_NOT_FOUND`; returns the profile summary |
+
+Applicant activities are recorded through the event record endpoints. Staff calls (`POST .../records`) on `APPLICANT` events require `APPLICANT_MANAGE`, `method=MANUAL` and no `typeCode`; rider calls use `POST .../self-records`. The tour must be provisioned and `PLANNING` (`409 TOUR_NOT_IN_REGISTRATION`).
+
+| Effect | Extra body fields | Result |
+|---|---|---|
+| `CREATE_PARTICIPANT` | Staff: `profileId` (required). Rider: none (caller profile). | Issues the pre-registration ID; creates the applicant (`PRE_REGISTERED`) and `RiderTours` row. `409 ALREADY_APPLIED` when the profile already applied or is a tour rider; `404 PROFILE_NOT_FOUND`. |
+| `SET_STATUS` | `decision` (required, a `decisionOptions` value), `note` | Applies the option's `targetStatus`; `409 INVALID_STATUS_TRANSITION` when not allowed from the current status. |
+| `WITHDRAW_PARTICIPANT` | `note` | Status `WITHDRAWN`. |
+| `ALLOCATE_RIDER_ID` | `manualRiderId` (optional) | Issues the next free Rider ID (or validates the manual one: `400 INVALID_ID_FORMAT`, `409 RIDER_ID_TAKEN`), creates `TourRider` (`REGISTERED`) and sets the applicant to `REGISTERED`. |
+| `CAPTURE_INPUT` | `inputs` (required per `inputFields`) | Stores the inputs; latest snapshot kept on the applicant. |
+
+The response is `201` with the record plus `participantId` and `participant` (the updated applicant without history). Other errors: `404 APPLICATION_NOT_FOUND` (rider) / `PARTICIPANT_NOT_FOUND` (staff), `403 PARTICIPANT_STATUS_NOT_ELIGIBLE`, `403 STAFF_ONLY_ACTIVITY`, `422 INVALID_INPUT`, `422 PARTICIPANT_REF_NOT_ELIGIBLE`, `409 APPLICANT_STATUS_CHANGED`, `409 ID_SEQUENCE_EXHAUSTED`, `409 ID_SEQUENCE_CONFLICT`.
+
+The retired `POST /v1/tours/{tourId}/riders` (temporary `PENDING-` rider IDs) is replaced by this workflow.
 
 #### Hotels
 
@@ -341,7 +385,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 | `GET /v1/notifications/unread-count` | None | None | None | Returns current unread count based on `lastReadAt` state |
 | `PUT /v1/notifications/read` | None | None | Optional: `readAt` | Upserts `STATE#<profileId|sub>/STATE` item; defaults `readAt` to now |
 | `POST /v1/notifications` | None | None | Required: `ruleId`; Optional: `tourId, context, audiences` | TourDataApi only, requires `NOTIFICATION_MANAGE`; invokes notification framework |
-| `POST /v1/notifications/reminders` | None | None | Required: `reminderType, tourId`; For ride reminder: `rideId`; For event reminder: `eventId, occurrenceId`; Optional: `ruleId` | TourDataApi only, requires `NOTIFICATION_MANAGE`; event reminders execute only when event definition allows reminders |
+| `POST /v1/notifications/reminders` | None | None | Required: `reminderType, tourId`; For ride reminder: `rideId`; For event reminder: `eventId, occurrenceId`; For `APPLICANT_ACTIVITY`: `eventId, occurrenceId, activityId, ruleId`; Optional: `ruleId` | TourDataApi only, requires `NOTIFICATION_MANAGE`; event reminders execute only when event definition allows reminders; `APPLICANT_ACTIVITY` requires `ruleId` `APPLICANT_ACTIVITY_OPEN` (all status-eligible applicants) or `APPLICANT_ACTIVITY_REMINDER` (eligible applicants with no record for the activity yet), sends one notification with `PROFILE#` audience overrides capped at 1000 recipients, and returns `truncated` when the cap was reached |
 | `GET /v1/admin/notification-rules` | None | None | None | TourDataApi only, requires `NOTIFICATION_MANAGE` |
 | `GET /v1/admin/notification-rules/{ruleId}` | `ruleId` (required) | None | None | TourDataApi only, requires `NOTIFICATION_MANAGE` |
 | `POST /v1/admin/notification-rules` | None | None | Rule object | TourDataApi only, requires `NOTIFICATION_MANAGE`; validates enums/audiences/templates and sets `version=1` by default |
@@ -1022,34 +1066,6 @@ Response `200 OK` (sorted by numeric rider ID):
   ],
   "count": 2,
   "tourId": "TOT-2026"
-}
-```
-
-##### Register Tour Rider
-
-```http
-POST /v1/tours/TOT-2026/riders
-```
-```json
-{
-  "profileId": "3f6c2a8e-5b1d-4c7a-9e2f-1a2b3c4d5e6f",
-  "riderId": "R57",
-  "experienceLevel": "Intermediate",
-  "specialRequirements": "Vegetarian meals"
-}
-```
-
-Response `201 Created`. If `riderId` is left out, a temporary ID `PENDING-3f6c2a8e` (the first 8 characters of `profileId`) is assigned:
-```json
-{
-  "profileId": "3f6c2a8e-5b1d-4c7a-9e2f-1a2b3c4d5e6f",
-  "status": "PENDING",
-  "registeredAt": "2026-01-15T10:00:00Z",
-  "createdAt": "2026-01-15T10:00:00Z",
-  "updatedAt": "2026-01-15T10:00:00Z",
-  "riderId": "R57",
-  "experienceLevel": "Intermediate",
-  "specialRequirements": "Vegetarian meals"
 }
 ```
 
@@ -2567,6 +2583,137 @@ Response `200 OK` (cancelled records excluded; `status` is the record `outcome`;
 }
 ```
 
+#### Tour Registration Examples
+
+##### List Tours Open for Registration
+
+```http
+GET /v1/tours/registration-open
+```
+
+Response `200 OK`:
+```json
+{
+  "tours": [
+    { "tourId": "TOT-2027", "name": "Tour of Tamil Nadu 2027", "startDate": "2027-02-10", "endDate": "2027-02-17", "status": "PLANNING", "registrationEventId": "EVT-REGISTRATION" }
+  ],
+  "count": 1
+}
+```
+
+##### Rider Pre-registration
+
+```http
+POST /v1/tours/TOT-2027/events/EVT-REGISTRATION/occurrences/EVT-REGISTRATION#2026-12-01#1/self-records
+```
+```json
+{ "activityId": "ACT-001" }
+```
+
+Response `201 Created` (abridged):
+```json
+{
+  "recordId": "…",
+  "activityId": "ACT-001",
+  "riderId": "P12",
+  "participantId": "P12",
+  "participantType": "APPLICANT",
+  "method": "SELF_SERVICE",
+  "statusAfter": "PRE_REGISTERED",
+  "participant": { "preRegistrationId": "P12", "profileId": "3f6c2a8e-…", "status": "PRE_REGISTERED", "statusLabel": "Pre-registered", "appliedAt": "2026-12-03T09:15:00Z" }
+}
+```
+
+##### Staff Decision
+
+```http
+POST /v1/tours/TOT-2027/events/EVT-REGISTRATION/occurrences/EVT-REGISTRATION#2026-12-01#1/records
+```
+```json
+{ "activityId": "ACT-002", "participantId": "P12", "method": "MANUAL", "timestamp": "2026-12-05T10:00:00Z", "decision": "CONFIRM", "note": "Experienced rider" }
+```
+
+Response `201 Created` with `statusBefore: "PRE_REGISTERED"`, `statusAfter: "CONFIRMED"` and the updated `participant`.
+
+##### Rider ID Allocation
+
+```json
+{ "activityId": "ACT-006", "participantId": "P12", "method": "MANUAL", "timestamp": "2027-01-20T10:00:00Z" }
+```
+
+Response `201 Created` with `allocatedRiderId: "R41"`, `statusAfter: "REGISTERED"`. Send `manualRiderId` to choose the ID.
+
+##### Roommate Selection
+
+```json
+{ "activityId": "ACT-005", "inputs": { "roommate": "P27" } }
+```
+
+`P27` must be another applicant whose status is in the field's `refAllowedStatuses`, otherwise `422 PARTICIPANT_REF_NOT_ELIGIBLE`.
+
+##### List Tour Applicants
+
+```http
+GET /v1/tours/TOT-2027/applicants?status=TOUR_FEE_PAID&limit=50
+```
+
+Response `200 OK` (abridged):
+```json
+{
+  "tourId": "TOT-2027",
+  "items": [
+    {
+      "preRegistrationId": "P12", "profileId": "3f6c2a8e-…", "status": "TOUR_FEE_PAID", "statusLabel": "Tour fee paid",
+      "name": "Rider Name", "email": "rider@example.com", "personalCode": null, "missingPersonalCode": true,
+      "activityInputs": { "ACT-005": { "inputs": { "roommate": "P27" }, "recordId": "…", "recordedAt": "2027-01-05T08:00:00Z" } },
+      "participantRefs": [ { "eventId": "EVT-REGISTRATION", "activityId": "ACT-005", "fieldKey": "roommate", "value": "P27", "mutual": true } ]
+    }
+  ],
+  "count": 1,
+  "total": 1,
+  "statusCounts": { "PRE_REGISTERED": 4, "CONFIRMED": 9, "TOUR_FEE_PAID": 1 },
+  "nextToken": null
+}
+```
+
+##### Get Tour Applicant
+
+```http
+GET /v1/tours/TOT-2027/applicants/P12
+```
+
+Returns one applicant in the list item shape plus `statusHistory`.
+
+##### Get My Application
+
+```http
+GET /v1/tours/TOT-2027/applicants/me
+```
+
+Returns the caller's applicant row (Rider API) or `404 APPLICATION_NOT_FOUND`.
+
+##### Search Rider Profiles
+
+```http
+GET /v1/admin/riders/profiles?missingPersonalCode=true&tourId=TOT-2027
+```
+
+Response `200 OK`:
+```json
+{ "items": [ { "profileId": "3f6c2a8e-…", "name": "Rider Name", "email": "rider@example.com", "personalCode": null, "updatedAt": "2026-11-02T08:00:00Z", "missingPersonalCode": true } ], "count": 1, "nextToken": null }
+```
+
+##### Update Personal Code
+
+```http
+PUT /v1/admin/riders/profile/3f6c2a8e-…/personal-code
+```
+```json
+{ "personalCode": "ab12" }
+```
+
+Response `200 OK` with the profile summary (`personalCode: "AB12"`).
+
 #### Hotels Examples
 
 ##### List Hotels
@@ -3273,6 +3420,32 @@ Request and response examples for event and hotel endpoints are in [Events Examp
 
 Ride self-service also uses existing errors including `RIDE_CLOSED`, `DUPLICATE_CHECKIN`, `DUPLICATE_NOT_RIDING`, `RIDER_NOT_RIDING`, and `RIDER_QUIT_RIDING`. Event self-records reuse existing record errors including `EVENT_NOT_FOUND`, `OCCURRENCE_NOT_FOUND`, `ACTIVITY_NOT_FOUND`, `DUPLICATE_ACTIVITY_RECORD`, `PREREQUISITE_NOT_MET`, `RECORD_NOT_FOUND`, and `RECORD_ALREADY_CANCELLED`.
 
+### Tour registration codes
+
+| Code | HTTP | When returned |
+|---|---:|---|
+| `TOUR_NOT_IN_REGISTRATION` | 409 | An `APPLICANT` activity is recorded on a tour that is not provisioned or not `PLANNING` |
+| `ALREADY_APPLIED` | 409 | The profile already applied for the tour or is already a tour rider |
+| `PROFILE_NOT_FOUND` | 404 | The profile for pre-registration or personal-code update does not exist |
+| `APPLICATION_NOT_FOUND` / `PARTICIPANT_NOT_FOUND` | 404 | The rider has not applied / staff named an unknown pre-registration ID |
+| `APPLICANT_NOT_FOUND` | 404 | `GET /v1/tours/{tourId}/applicants/{preRegistrationId}` found no applicant |
+| `PARTICIPANT_STATUS_NOT_ELIGIBLE` | 403 | The applicant's status is not in the activity's `eligibleStatuses` |
+| `STAFF_ONLY_ACTIVITY` | 403 | A rider tries to record a `SET_STATUS` or `ALLOCATE_RIDER_ID` activity |
+| `INVALID_STATUS_TRANSITION` | 409 | The decision's target status is not allowed from the current status |
+| `APPLICANT_STATUS_CHANGED` | 409 | The applicant changed while the record was being written; retry |
+| `INVALID_INPUT` | 422 | `inputs` do not match the activity `inputFields` |
+| `PARTICIPANT_REF_NOT_ELIGIBLE` | 422 | A `PARTICIPANT_REF` input names the caller, an unknown applicant, or one with a status outside `refAllowedStatuses` |
+| `EFFECT_RECORD_NOT_CANCELLABLE` | 409 | Cancelling a record that changed a participant |
+| `RIDER_ID_TAKEN` / `INVALID_ID_FORMAT` | 409 / 400 | A manual Rider ID is in use / does not match the tour's ID format |
+| `ID_SEQUENCE_EXHAUSTED` / `ID_SEQUENCE_CONFLICT` | 409 | No ID left below `maxValue` / no free ID found after repeated attempts |
+| `ID_SEQUENCE_LOCKED` | 409 | An `ID_SEQUENCE` override is written for a tour that has already issued an ID |
+| `PERSONAL_CODE_ALREADY_EXISTS` / `PROFILE_CHANGED` | 409 | The personal code is used by another profile / the profile's code changed since it was read |
+| `OCCURRENCE_OUTSIDE_WINDOW` | 409 | An occurrence is started outside `startDate..endDate` |
+| `ACTIVITY_WINDOW_CLOSED` | 409 | A record falls outside the activity window (`details.opensOn`, `details.closesOn`) |
+| `OCCURRENCES_OUTSIDE_RANGE` | 409 | New event dates would exclude an open occurrence (`details.occurrenceIds`) |
+| `SCOPE_LOCKED` | 409 | `participantScope` is changed on an event that has occurrences |
+| `NOT_APPLICABLE` | 400 | Reconciliation is requested for an `APPLICANT` event |
+
 ### Event and hotel errors
 
 #### New error codes
@@ -3440,7 +3613,9 @@ Clients **must use** `data.definitionsVersion` from the server response and **mu
 
 ### Admin profile-config APIs (TourDataApi, `ADMINISTRATOR`)
 
-Both routes require the `ADMINISTRATOR` group. `configType` is case-insensitive and must be `RIDER_PROFILE_ATTRIBUTE`, `RIDER_PROFILE_SECTION`, or `LOV`.
+Both routes require the `ADMINISTRATOR` group. `configType` is case-insensitive and must be `RIDER_PROFILE_ATTRIBUTE`, `RIDER_PROFILE_SECTION`, `LOV`, or `ID_SEQUENCE`.
+
+`ID_SEQUENCE` entries set the pre-registration and Rider ID formats. `configId` is `DEFAULT` (both `PRE_REGISTRATION` and `RIDER` required) or `TOUR#<tourId>` (either kind). Each kind is `{prefix, startAt, maxValue, padLength}`: `prefix` 1-4 letters `A-Z`, `startAt` ≥ 1, `maxValue` ≥ `startAt` and ≤ 999999, `padLength` 0-6; the resolved prefixes of a tour must differ. Writing the override of a tour that has already issued an ID returns `409 ID_SEQUENCE_LOCKED`. Example `config`: `{"PRE_REGISTRATION": {"prefix": "P", "startAt": 1, "maxValue": 999, "padLength": 0}, "RIDER": {"prefix": "R", "startAt": 1, "maxValue": 999, "padLength": 0}}`.
 
 #### `GET /v1/admin/config/{configType}`
 

@@ -311,8 +311,10 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 - `Event-{tourId}` — Event definitions
 - `EventOccurrence-{tourId}` — Event occurrences
 - `EventActivityLogs-{tourId}` — Event activity records
+- `EventRegistration-{tourId}` — Event occurrence registrations
 - `Hotel-{tourId}` — Hotel master data
 - `RoomAllocation-{tourId}` — Per-night rider room allocations
+- `TourApplicant-{tourId}` — Tour registration applicants
 
 When a tour is archived, these tables can be exported and deleted to save costs.
 
@@ -361,7 +363,7 @@ make provision-tour \
   ENV=prod
 ```
 
-The script creates the Tour record in the shared TourMaster table and provisions 13 tour-specific DynamoDB tables (TourRider, Ride, CheckIn, User, Notification, NotificationArchive, Artifacts, Event, EventOccurrence, EventActivityLogs, EventRegistration, Hotel, RoomAllocation).
+The script creates the Tour record in the shared TourMaster table and provisions 14 tour-specific DynamoDB tables (TourRider, Ride, CheckIn, User, Notification, NotificationArchive, Artifacts, Event, EventOccurrence, EventActivityLogs, EventRegistration, Hotel, RoomAllocation, TourApplicant).
 
 It also looks up the stack's `PushSenderFunction` and connects the `Notification-{tourId}` table stream to it so tour notifications are pushed. Your AWS credentials need `cloudformation:DescribeStackResource`, `lambda:ListEventSourceMappings` and `lambda:CreateEventSourceMapping`. If the lookup fails, the script prints a warning; fix it later with `PUT /v1/tours/{tourId}/provision` (see [Notification Push Setup → step 6](#6-connect-existing-tours-to-push-sender)).
 
@@ -383,7 +385,7 @@ curl -X POST https://<api-url>/v1/tours \
   }'
 ```
 
-By default, `POST /v1/tours` creates only the TourMaster record. To provision the 13 tour-specific DynamoDB tables in the same request, include `"provisioning": true`. The `provisioning` request attribute is not stored in TourMaster.
+By default, `POST /v1/tours` creates only the TourMaster record. To provision the 14 tour-specific DynamoDB tables in the same request, include `"provisioning": true`. The `provisioning` request attribute is not stored in TourMaster.
 
 ```bash
 curl -X POST https://<api-url>/v1/tours \
@@ -444,7 +446,7 @@ Default parameter paths (when not overridden in SAM parameters):
 
 ### 2) Seed notification defaults (required for complete framework behavior)
 
-`make deploy`, `make deploy-dev`, `make deploy-test` and the GitHub Actions pipeline already run both seeds automatically after the deploy. Run them manually only when deploying with plain `sam deploy`. Both seeds are insert-only and safe to re-run; existing rules/config entries are not overwritten. The deploy roles may only `GetItem`/`PutItem` on `AppConfig` and `NotificationRule` for this purpose; seeding other tables needs different credentials.
+`make deploy`, `make deploy-dev`, `make deploy-test` and the GitHub Actions pipeline already run both seeds automatically after the deploy. Run them manually only when deploying with plain `sam deploy`. Both seeds are safe to re-run. The `AppConfig` seed is insert-only. The `NotificationRule` seed keeps existing rules unless the seed carries a newer `version` of a rule, which then overwrites the stored rule. The deploy roles may only `GetItem`/`PutItem` on `AppConfig` and `NotificationRule` for this purpose; seeding other tables needs different credentials.
 
 ```bash
 make seed-app-config STACK_NAME=dev
@@ -759,3 +761,13 @@ By default every seed item is insert-only: existing rows are never overwritten.
 | `--dry-run` | Read-only check (`GetItem`); prints `Would insert`, `Would keep existing` or `Would overwrite` per item and writes nothing. |
 
 Example: `python scripts/seed_app_config.py --table-name dev-AppConfig --config-type LOV --config-id COUNTRY,STATE --force-profile-config --dry-run`
+
+## Deployment note: tour registration
+
+The [tour registration](../design/tour-registration.md) release needs these steps after deploying:
+
+1. Run both seeds (automatic with `make deploy*` and CI). The `AppConfig` seed adds `ID_SEQUENCE/DEFAULT` (`P1…P999`, `R1…R999`). The `NotificationRule` seed adds the applicant rules and upgrades `REGISTRATION_STATUS_CHANGED` to version 2.
+2. Re-provision each provisioned tour once with `PUT /v1/tours/{tourId}/provision` to create its `TourApplicant-{tourId}` table.
+3. Review event self-service settings. Self-service now follows the gate model: an occurrence or override `true` no longer re-enables an activity set to `false`.
+4. `POST /v1/tours/{tourId}/riders` (`RegisterTourRiderFunction`) is removed; riders apply through an `APPLICANT` event instead.
+5. Optionally run `scripts/smoke/tour_registration_smoke.py` against the dev stack (see `scripts/smoke/README.md`).

@@ -455,6 +455,87 @@ def test_send_ride_checkin_reminder_not_started(ddb):
     assert data['riderIds'] == ['R2']
 
 
+def _seed_applicant_activity(ddb, monkeypatch):
+    import dynamodb_utils
+    # Shared-table handles are cached per env var; earlier test modules may have
+    # cached a table from another mocked account.
+    monkeypatch.setattr(dynamodb_utils, 'TABLES', {})
+    monkeypatch.setattr(dynamodb_utils, 'dynamodb', ddb)
+    ddb.create_table(
+        TableName='test-stack-EventOccurrence-TOT-2026',
+        KeySchema=[{'AttributeName': 'eventId', 'KeyType': 'HASH'}, {'AttributeName': 'dateSeq', 'KeyType': 'RANGE'}],
+        AttributeDefinitions=[{'AttributeName': 'eventId', 'AttributeType': 'S'}, {'AttributeName': 'dateSeq', 'AttributeType': 'S'}],
+        BillingMode='PAY_PER_REQUEST',
+    )
+    ddb.create_table(
+        TableName='test-stack-TourApplicant-TOT-2026',
+        KeySchema=[{'AttributeName': 'preRegistrationId', 'KeyType': 'HASH'}],
+        AttributeDefinitions=[{'AttributeName': 'preRegistrationId', 'AttributeType': 'S'}],
+        BillingMode='PAY_PER_REQUEST',
+    )
+    ddb.Table(os.environ['NOTIFICATION_RULE_TABLE']).put_item(Item={
+        'ruleId': 'APPLICANT_ACTIVITY_REMINDER',
+        'enabled': True,
+        'category': 'ALERT',
+        'audiences': ['PROFILE#{profileId}'],
+        'titleTemplate': 'Reminder: {activityName}',
+        'messageTemplate': 'Please complete {activityName} for {tourName} by {closesOn}.',
+        'push': False,
+        'priority': 'NORMAL',
+        'androidChannel': 'general',
+        'target': {'screen': 'TourRegistration', 'paramKeys': ['tourId']},
+        'ttlHours': 24,
+        'allowOverride': True,
+    })
+    ddb.Table('test-stack-Event-TOT-2026').put_item(Item={
+        'eventId': 'EVT-JOIN', 'participantScope': 'APPLICANT',
+        'activities': [{'activityId': 'ACT-003', 'name': 'Tour fee', 'eligibleStatuses': ['CONFIRMED']}],
+    })
+    ddb.Table('test-stack-EventOccurrence-TOT-2026').put_item(Item={
+        'eventId': 'EVT-JOIN', 'dateSeq': '2026-03-01#1', 'occurrenceId': 'EVT-JOIN#2026-03-01#1',
+        'startDate': '2026-03-01', 'endDate': '2026-03-31', 'status': 'ACTIVE',
+        'activityOverrides': [{'activityId': 'ACT-003', 'closesOn': '2026-03-15'}],
+    })
+    applicants = ddb.Table('test-stack-TourApplicant-TOT-2026')
+    applicants.put_item(Item={'preRegistrationId': 'P1', 'profileId': 'PA', 'status': 'CONFIRMED'})
+    applicants.put_item(Item={'preRegistrationId': 'P2', 'profileId': 'PB', 'status': 'CONFIRMED'})
+    applicants.put_item(Item={'preRegistrationId': 'P3', 'profileId': 'PC', 'status': 'PRE_REGISTERED'})
+    ddb.Table('test-stack-EventActivityLogs-TOT-2026').put_item(Item={
+        'occurrenceId': 'EVT-JOIN#2026-03-01#1', 'recordId': 'P2#ACT-003#2026-03-02T00:00:00Z',
+        'riderId': 'P2', 'activityId': 'ACT-003',
+    })
+
+
+def test_applicant_activity_reminder_targets_eligible_applicants_without_record(ddb, monkeypatch):
+    _seed_applicant_activity(ddb, monkeypatch)
+    response = send_reminder.lambda_handler(_mgmt_event({
+        'reminderType': 'APPLICANT_ACTIVITY',
+        'tourId': 'TOT-2026',
+        'eventId': 'EVT-JOIN',
+        'occurrenceId': 'EVT-JOIN#2026-03-01#1',
+        'activityId': 'ACT-003',
+        'ruleId': 'APPLICANT_ACTIVITY_REMINDER',
+    }), None)
+    assert response['statusCode'] == 200, response['body']
+    assert json.loads(response['body'])['data']['targetCount'] == 1
+    items = ddb.Table(os.environ['RIDER_NOTIFICATION_TABLE']).scan()['Items']
+    assert [item['audience'] for item in items] == ['PROFILE#PA']
+    assert items[0]['body'].endswith('by 2026-03-15.')
+
+
+def test_applicant_activity_reminder_validates_input(ddb, monkeypatch):
+    _seed_applicant_activity(ddb, monkeypatch)
+    base = {
+        'reminderType': 'APPLICANT_ACTIVITY', 'tourId': 'TOT-2026', 'eventId': 'EVT-JOIN',
+        'occurrenceId': 'EVT-JOIN#2026-03-01#1', 'activityId': 'ACT-003',
+    }
+    bad_rule = send_reminder.lambda_handler(_mgmt_event({**base, 'ruleId': 'OTHER'}), None)
+    assert bad_rule['statusCode'] == 400
+    missing = send_reminder.lambda_handler(_mgmt_event({
+        **base, 'activityId': 'ACT-999', 'ruleId': 'APPLICANT_ACTIVITY_OPEN'}), None)
+    assert missing['statusCode'] == 404
+
+
 def test_push_sender_deletes_device_not_registered_token(ddb):
     ddb.Table(os.environ['RIDER_PUSH_DEVICE_TABLE']).put_item(Item={'profileId': 'P001', 'token': 'ExponentPushToken[x]'})
 

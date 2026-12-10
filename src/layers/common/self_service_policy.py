@@ -13,10 +13,14 @@ Ride check-ins
 - Quit Riding allowed: ride ``selfQuitRidingAllowed`` if set, else tour
   ``selfQuitRidingAllowed``, default false.
 
-Event activities
-- Self-service allowed for one activity in one occurrence: occurrence activity
-  override -> occurrence -> activity -> event -> false. The first value that is
-  set (true or false) wins.
+Event activities (gate model)
+- Self-service allowed for one activity in one occurrence only when:
+  * no level (event, activity, occurrence, occurrence activity override)
+    explicitly says ``false``,
+  * the activity effect is not staff-only (see ``STAFF_ONLY_EFFECTS``), and
+  * the activity value, or the event value when the activity value is not set,
+    is ``true``.
+  Occurrence and override values can switch self-service off but never on.
 
 Settings that are absent (or stored as null) fall through to the next level, so
 rides and events created before these settings existed resolve to the defaults.
@@ -93,20 +97,36 @@ def build_ride_self_service(
     }
 
 
+# Activity effects that only staff may record, whatever the self-service flags say.
+STAFF_ONLY_EFFECTS = frozenset({"SET_STATUS", "ALLOCATE_RIDER_ID"})
+
+
+def is_staff_only_effect(activity: Dict[str, Any]) -> bool:
+    """Return True when the activity effect may never be recorded by self-service."""
+    return (activity or {}).get("effect") in STAFF_ONLY_EFFECTS
+
+
 def activity_self_service_allowed(
     event_definition: Dict[str, Any],
     activity: Dict[str, Any],
     occurrence: Dict[str, Any],
     override: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    """Resolve rider self-service for one activity in one occurrence."""
-    resolved = _first_set(
-        (override or {}).get("selfServiceAllowed"),
-        occurrence.get("selfServiceAllowed"),
-        activity.get("selfServiceAllowed"),
+    """Resolve rider self-service for one activity in one occurrence (gate model)."""
+    levels = (
         event_definition.get("selfServiceAllowed"),
+        activity.get("selfServiceAllowed"),
+        occurrence.get("selfServiceAllowed"),
+        (override or {}).get("selfServiceAllowed"),
     )
-    return resolved is True
+    if any(_explicit_bool(value) is False for value in levels):
+        return False
+    if is_staff_only_effect(activity):
+        return False
+    base = _first_set(
+        activity.get("selfServiceAllowed"), event_definition.get("selfServiceAllowed")
+    )
+    return base is True
 
 
 def apply_tour_defaults(tour: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

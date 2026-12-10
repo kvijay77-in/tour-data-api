@@ -1,9 +1,9 @@
 # Test Data Simulation Utility
-_Last updated: 2026-11-15_
+_Last updated: 2026-12-10_
 
 Generate and load tour-specific test data into DynamoDB tables for development and testing of the Tour Data API. This utility is template-driven — define a scenario in YAML and the script generates tour riders, rides, check-in records, or events-engine test data (event definitions, occurrences, activity scans, hotels, and room allocations) accordingly.
 
-**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table.
+**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table. The `tour_registration_generation` scenario creates applicants for a `PLANNING` tour from existing profiles and also writes `RiderTours`, `TourMaster` registration fields and an optional `ID_SEQUENCE` override.
 
 ## Prerequisites
 
@@ -51,6 +51,10 @@ python scripts/simulate/generate_data.py \
 python scripts/simulate/generate_data.py \
   --scenario scripts/simulate/scenarios/event_day0_registration.yaml \
   --include-in-progress
+
+# Tour registration: applicants in every status for a PLANNING tour
+python scripts/simulate/generate_data.py \
+  --scenario scripts/simulate/scenarios/tour_registration.yaml --dry-run
 ```
 
 ## Usage
@@ -160,6 +164,7 @@ Current supported scenario types:
 - `tour_data_generation`: creates tour riders, rides, and check-ins for a provisioned tour
 - `personal_code_update`: updates eligible RiderProfile rows with personal codes
 - `event_data_generation`: creates events-engine test data (event definitions, occurrences, activity scans, hotels, and room allocations) for a provisioned tour — see [Event Engine Simulation Scenario](#event-engine-simulation-scenario)
+- `tour_registration_generation`: creates a tour registration (`APPLICANT`) event and applicants in every registration status — see [Tour Registration Simulation Scenario](#tour-registration-simulation-scenario)
 
 Current supported scenario modes:
 
@@ -398,6 +403,9 @@ events:
     default_allowed_type_codes: ["1"]
     registration_enabled: false           # optional, defaults false
     self_service_allowed: false            # optional, defaults false
+    participant_scope: TOUR_RIDER          # optional, TOUR_RIDER (default) | APPLICANT
+    window: { start_offset_days: -2, end_offset_days: 1 }  # optional event startDate/endDate;
+                                           # default: earliest/latest occurrence dates
     activities:
       - activity_id: ACT-001
         name: "ID Card collection"
@@ -409,12 +417,17 @@ events:
         restrict_to_assigned_users: true       # optional, default true
         self_service_allowed: false            # optional, follows event setting when omitted
         variant_options: []                    # optional, e.g. [VEG, NON_VEG]
+        opens_offset_days: -2                  # optional activity window (opensOn/closesOn)
+        closes_offset_days: 0                  #   as day offsets from anchor_date
+        # optional extensions: effect, decision_options, eligible_statuses,
+        # input_fields, notify_on_record_rule_id (see the API reference)
 
     occurrences:
-      - day_offset: -2                         # date = anchor_date + day_offset
+      - day_offset: -2                         # startDate = anchor_date + day_offset
+        end_day_offset: -2                     # optional endDate offset, defaults to day_offset
         seq: 1
         linked_event_id: null                  # for Baggage Loading <-> Unloading pairing
-        self_service_allowed: false            # optional, follows event/activity when omitted
+        self_service_allowed: false            # optional; can only switch self-service off
         progress:                              # only used when day_offset < 0 (historical)
           activity_outcomes:
             ACT-004:
@@ -443,7 +456,39 @@ This directly supports the two testing modes requested for the events engine:
 
 Re-running a scenario always deletes existing data for the events it defines (event definition, occurrences, activity records, registrations) before loading; other events are untouched. Hotels and room allocations are overwritten by key, not deleted. `--in-progress-only` skips this cleanup.
 
+Self-service follows the backend gate model: any explicit `false` (event, activity, occurrence or override) wins, and an occurrence value can never switch an activity's `false` back on. The provided scenarios set self-service on the event and switch individual activities off.
+
 Linked occurrences (for example Baggage Loading/Unloading) are resolved automatically: an occurrence with `linked_event_id: EVT-X` is paired with the occurrence in event `EVT-X` that has the same `day_offset` and `seq`, and `linkedOccurrenceRef` is set on both sides.
+
+## Tour Registration Simulation Scenario
+
+The `tour_registration_generation` scenario populates the [tour registration](../../docs/design/tour-registration.md) workflow. `scenarios/tour_registration.yaml` is the ready-to-use example.
+
+**Prerequisites:** the tour exists in `TourMaster`, is provisioned (the `TourApplicant-{tourId}` table exists) and is in `PLANNING` status; enough `RiderProfile` items that are not yet applicants or riders of the tour (the sum of `status_mix`). A tour that already issued IDs needs `--clean` (or `options.clean_before_load`).
+
+```yaml
+scenario:        # type: tour_registration_generation, mode: create
+aws:             # stack_name, region
+tour:            # tour_id
+date_strategy:   # anchor_date (today or YYYY-MM-DD)
+id_sequence:     # optional ID_SEQUENCE TOUR#<tourId> override written to AppConfig
+event:           # event_id, event_name, location, self_service_allowed,
+                 # window {start_offset_days, end_offset_days},
+                 # occurrence {seq, start_offset_days, end_offset_days, state: ACTIVE|PLANNED},
+                 # activities (needs exactly one CREATE_PARTICIPANT, a SET_STATUS
+                 # and an ALLOCATE_RIDER_ID activity)
+applicants:
+  status_mix:    # applicants per status: PRE_REGISTERED, WAIT_LISTED, NOT_ACCEPTED,
+                 # CONFIRMED, TOUR_FEE_PAID, REGISTERED, WITHDRAWN
+  roommates:     # {mutual_pairs, one_way} roommate choices among fee-paid/registered applicants
+  addons:        # option value -> number of applicants that opted in
+  include_personal_code_gaps: 3   # REGISTERED applicants whose profile has no personalCode
+options:         # seed, clean_before_load
+```
+
+What it writes: the `APPLICANT` event and one occurrence; `TourApplicant` rows with status history; `EventActivityLogs` records for pre-registration, decisions, fee payment, roommate and add-on inputs, withdrawals and Rider ID allocation; `TourRider` rows (with `preRegistrationId`) for the `REGISTERED` subset; `RiderTours` rows; and `TourMaster` (`idSequenceConfig` lock, `preRegistrationSeq`, `riderSeq`, `registrationOpen`, `registrationEventId`). Pre-registration and Rider IDs follow the resolved `ID_SEQUENCE` format, and Rider IDs skip IDs already in `TourRider`.
+
+`--dry-run` writes the generated items to `output/tour_registration_*.json` without changing DynamoDB. `--clean-only` (and cleaning before a load) removes the scenario's applicants, their `RiderTours` rows, allocated riders and event data, and resets the `TourMaster` registration fields and ID counters.
 
 ## Data Generation Details
 
@@ -454,7 +499,7 @@ Linked occurrences (for example Baggage Loading/Unloading) are resolved automati
 
 ### What is GENERATED and written
 
-- **TourRider records** — randomly selected from existing profiles (seed-controlled), assigned sequential rider IDs: R1, R2, ... R{count}
+- **TourRider records** — randomly selected from existing profiles (seed-controlled), assigned sequential rider IDs: R1, R2, ... R{count}. When the tour's ID format is already locked, `TourMaster.riderSeq` is moved past the loaded IDs.
 - **Ride records** — sequential ride IDs: RIDE001, RIDE002, etc. Multi-ride days append "Ride N" to the name. Stages auto-numbered from S000 through the configured stage count for each ride.
 - **CheckIn records** — realistic timestamps based on flag-off time and stage position:
   - Not Riding: single check-in at START with `isNotRiding=true`
@@ -500,7 +545,8 @@ scripts/simulate/
 ├── scenarios/                       # Scenario configuration files
 │   ├── tot_2026.yaml                # TOT-2026 tour scenario (tour_data_generation)
 │   ├── event_day0_registration.yaml # Day 0 Registration event (event_data_generation)
-│   └── event_baggage_handling.yaml  # Baggage Loading/Unloading events (event_data_generation)
+│   ├── event_baggage_handling.yaml  # Baggage Loading/Unloading events (event_data_generation)
+│   └── tour_registration.yaml       # Tour registration applicants (tour_registration_generation)
 └── output/                          # Dry-run JSON output (git-ignored)
 ```
 
@@ -509,4 +555,5 @@ scripts/simulate/
 - The script does not create or provision DynamoDB tables. Tables must exist before running.
 - Rider profiles must already exist in the RiderProfile table — the script does not create profiles.
 - `event_data_generation` scenarios require riders already registered in `TourRider-{tourId}` — run a `tour_data_generation` scenario for the tour first.
+- `tour_registration_generation` runs only on a provisioned `PLANNING` tour and creates exactly one occurrence for the registration event.
 - `room_allocation` generation assigns a single hotel per configured night; multi-hotel nights require multiple manually-listed room allocation entries (not currently auto-generated).

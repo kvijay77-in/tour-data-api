@@ -1,4 +1,4 @@
-"""Admin-only AppConfig reader for rider-profile configuration types."""
+"""Admin-only AppConfig reader for rider-profile configuration types and ID sequences."""
 
 import sys
 
@@ -13,7 +13,12 @@ sys.path.insert(0, "/opt/python")
 
 logger = get_logger(__name__)
 
-_ALLOWED_TYPES = {"RIDER_PROFILE_ATTRIBUTE", "RIDER_PROFILE_SECTION", "LOV"}
+_ALLOWED_TYPES = {
+    "RIDER_PROFILE_ATTRIBUTE",
+    "RIDER_PROFILE_SECTION",
+    "LOV",
+    "ID_SEQUENCE",
+}
 
 
 def _is_admin(event):

@@ -203,6 +203,53 @@ class HotelUploadStatus(str, Enum):
     APPLIED = "APPLIED"
 
 
+class ParticipantScope(str, Enum):
+    """Who takes part in an event: tour riders or pre-tour applicants."""
+
+    TOUR_RIDER = "TOUR_RIDER"
+    APPLICANT = "APPLICANT"
+
+
+class ActivityEffect(str, Enum):
+    """Workflow action an activity performs when a record is made."""
+
+    NONE = "NONE"
+    CREATE_PARTICIPANT = "CREATE_PARTICIPANT"
+    SET_STATUS = "SET_STATUS"
+    WITHDRAW_PARTICIPANT = "WITHDRAW_PARTICIPANT"
+    ALLOCATE_RIDER_ID = "ALLOCATE_RIDER_ID"
+    CAPTURE_INPUT = "CAPTURE_INPUT"
+
+
+class InputFieldType(str, Enum):
+    """Activity input field types."""
+
+    TEXT = "TEXT"
+    SELECT = "SELECT"
+    MULTI_SELECT = "MULTI_SELECT"
+    BOOLEAN = "BOOLEAN"
+    PARTICIPANT_REF = "PARTICIPANT_REF"
+
+
+class ApplicantStatus(str, Enum):
+    """Tour registration (applicant) lifecycle statuses."""
+
+    PRE_REGISTERED = "PRE_REGISTERED"
+    CONFIRMED = "CONFIRMED"
+    WAIT_LISTED = "WAIT_LISTED"
+    NOT_ACCEPTED = "NOT_ACCEPTED"
+    TOUR_FEE_PAID = "TOUR_FEE_PAID"
+    REGISTERED = "REGISTERED"
+    WITHDRAWN = "WITHDRAWN"
+
+
+class IdSequenceKind(str, Enum):
+    """Configurable tour ID kinds (AppConfig ID_SEQUENCE)."""
+
+    PRE_REGISTRATION = "PRE_REGISTRATION"
+    RIDER = "RIDER"
+
+
 # ============================================================================
 # TOUR-SPECIFIC TABLE TYPES (for dynamic table name resolution)
 # ============================================================================
@@ -221,6 +268,7 @@ TOUR_TABLE_TYPES = [
     "EventRegistration",
     "Hotel",
     "RoomAllocation",
+    "TourApplicant",
 ]
 
 
@@ -330,6 +378,7 @@ class TourRider:
     profileId: str
     status: TourRiderStatus
     qrCodeData: Optional[str] = None
+    preRegistrationId: Optional[str] = None
     registeredAt: str = field(default_factory=utc_now_iso)
     prevStatus: Optional[str] = None
     exitedAt: Optional[str] = None
@@ -590,11 +639,30 @@ class ActivityDefinition:
     variantOptions: List[str] = field(default_factory=list)
     notes: str = ""
     selfServiceAllowed: Optional[bool] = None
+    effect: Optional[str] = None
+    decisionOptions: Optional[List[Dict[str, Any]]] = None
+    eligibleStatuses: Optional[List[str]] = None
+    inputFields: Optional[List[Dict[str, Any]]] = None
+    opensOn: Optional[str] = None
+    closesOn: Optional[str] = None
+    notifyOnRecordRuleId: Optional[str] = None
+
+    _OPTIONAL_FIELDS = (
+        "selfServiceAllowed",
+        "effect",
+        "decisionOptions",
+        "eligibleStatuses",
+        "inputFields",
+        "opensOn",
+        "closesOn",
+        "notifyOnRecordRuleId",
+    )
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
-        if data.get("selfServiceAllowed") is None:
-            data.pop("selfServiceAllowed", None)
+        for name in self._OPTIONAL_FIELDS:
+            if data.get(name) is None:
+                data.pop(name, None)
         return data
 
 
@@ -612,6 +680,9 @@ class EventDefinition:
     selfServiceAllowed: bool = False
     notificationConfig: Optional[Dict[str, Any]] = None
     activities: List[ActivityDefinition] = field(default_factory=list)
+    participantScope: str = ParticipantScope.TOUR_RIDER.value
+    startDate: Optional[str] = None
+    endDate: Optional[str] = None
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)
     updatedBy: Optional[str] = None
@@ -633,6 +704,9 @@ class ActivityOverride:
     skipped: Optional[bool] = None
     allowedTypeCodes: Optional[List[str]] = None
     note: Optional[str] = None
+    opensOn: Optional[str] = None
+    closesOn: Optional[str] = None
+    disabledInputOptions: Optional[Dict[str, List[str]]] = None
     updatedAt: Optional[str] = None
     updatedBy: Optional[str] = None
 
@@ -649,6 +723,8 @@ class EventOccurrence:
     occurrenceId: str
     date: str
     seq: int
+    startDate: Optional[str] = None
+    endDate: Optional[str] = None
     status: EventOccurrenceStatus = EventOccurrenceStatus.PLANNED
     activityOverrides: List[ActivityOverride] = field(default_factory=list)
     selfServiceAllowed: Optional[bool] = None
@@ -696,12 +772,49 @@ class EventActivityRecord:
     cancelledAt: Optional[str] = None
     cancelledBy: Optional[str] = None
     cancelReason: Optional[str] = None
+    participantType: Optional[str] = None
+    decision: Optional[str] = None
+    inputs: Optional[Dict[str, Any]] = None
+    statusBefore: Optional[str] = None
+    statusAfter: Optional[str] = None
+    allocatedRiderId: Optional[str] = None
     createdAt: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         data["outcome"] = self.outcome.value
         return {k: v for k, v in data.items() if v is not None}
+
+
+@dataclass
+class TourApplicant:
+    """
+    Tour registration applicant (pre-tour participant).
+    Stored in tour-specific TourApplicant-{tourId} table.
+    Partition key: preRegistrationId; GSIs ProfileIdIndex, StatusIndex(status, appliedAt).
+    """
+
+    preRegistrationId: str
+    profileId: str
+    status: str
+    appliedAt: str = field(default_factory=utc_now_iso)
+    prevStatus: Optional[str] = None
+    statusUpdatedAt: Optional[str] = None
+    statusUpdatedBy: Optional[str] = None
+    statusHistory: List[Dict[str, Any]] = field(default_factory=list)
+    confirmedAt: Optional[str] = None
+    tourFeePaidAt: Optional[str] = None
+    registeredAt: Optional[str] = None
+    withdrawnAt: Optional[str] = None
+    riderId: Optional[str] = None
+    riderIdAllocatedAt: Optional[str] = None
+    riderIdAllocatedBy: Optional[str] = None
+    activityInputs: Dict[str, Any] = field(default_factory=dict)
+    createdAt: str = field(default_factory=utc_now_iso)
+    updatedAt: str = field(default_factory=utc_now_iso)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {k: v for k, v in asdict(self).items() if v is not None}
 
 
 @dataclass

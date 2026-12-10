@@ -55,7 +55,6 @@ entries:
       - "template.yaml#GetTourRidersFunction"
       - "template.yaml#GetTourRiderNamesFunction"
       - "template.yaml#GetTourRiderByIdFunction"
-      - "template.yaml#RegisterTourRiderFunction"
       - "template.yaml#GetRiderStatisticsFunction"
       - "template.yaml#GetRiderTourParticipationFunction"
       - "template.yaml#ListRiderTourParticipationsFunction"
@@ -66,8 +65,6 @@ entries:
         heading: "List Tour Riders"
       - file: docs/design/api-reference.md
         heading: "List Tour Rider Names"
-      - file: docs/design/api-reference.md
-        heading: "Register Tour Rider"
       - file: docs/design/api-reference.md
         heading: "Get Tour Rider"
       - file: docs/design/api-reference.md
@@ -151,7 +148,49 @@ entries:
         heading: "Identity and access"
       - file: docs/design/check-ins.md
         heading: "Rider read access"
-    note: "Rider API identity: Cognito username -> RiderCognitoUser -> profileId -> TourRider row."
+      - file: docs/design/tour-registration.md
+        heading: "Identity links"
+    note: "Rider API identity: Cognito username -> RiderCognitoUser -> profileId -> TourRider row, or TourApplicant row for APPLICANT events."
+
+  # ---------------------------------------------------------------- tour registration
+  - id: tour-registration
+    kind: api
+    code:
+      - "src/functions/applicants/**"
+      - "src/functions/tours/list_registration_open.py"
+      - "src/layers/common/applicant_events.py"
+      - "src/layers/common/applicant_service.py"
+      - "src/layers/common/id_sequence.py"
+      - "template.yaml#*Applicant*Function"
+      - "template.yaml#GetMyApplicationFunction"
+      - "template.yaml#ListRegistrationOpenToursFunction"
+      - "scripts/smoke/**"
+    docs:
+      - file: docs/design/tour-registration.md
+      - file: docs/design/api-reference.md
+        heading: "Tour Registration"
+      - file: docs/design/api-reference.md
+        heading: "Tour Registration Examples"
+    note: "APPLICANT-scope events: TourApplicant registry, effects, ID sequences, RiderTours mirror. A new endpoint also needs an H5 example under 'Tour Registration Examples'."
+
+  - id: personal-code-admin
+    kind: api
+    code:
+      - "src/functions/riders/search_rider_profiles.py"
+      - "src/functions/riders/update_personal_code.py"
+      - "src/layers/common/personal_code_admin.py"
+      - "template.yaml#SearchRiderProfilesFunction"
+      - "template.yaml#UpdatePersonalCodeFunction"
+    docs:
+      - file: docs/design/rider-profile-schema.md
+        heading: "Personal-code administration"
+      - file: docs/design/api-reference.md
+        heading: "Tour Registration"
+      - file: docs/design/api-reference.md
+        heading: "Search Rider Profiles"
+      - file: docs/design/api-reference.md
+        heading: "Update Personal Code"
+    note: "ADMINISTRATOR only (PERSONAL_CODE_MANAGE). Updates only personalCode; unique via PersonalCodeIndex."
 
   # ---------------------------------------------------------------- rides and check-ins
   - id: rides-api
@@ -198,7 +237,7 @@ entries:
         heading: "Stored policy"
       - file: docs/design/events.md
         heading: "Configuration and behavior"
-    note: "Ride: stage -> ride -> stage-type default. Event: override -> occurrence -> activity -> event -> false. null on create/update clears a level."
+    note: "Ride: stage -> ride -> stage-type default. Event: gate model - any explicit false (event, activity, occurrence, override) denies, staff-only effects deny, else activity value or event value must be true. null clears a level."
 
   - id: ride-dashboard
     kind: api
@@ -223,6 +262,8 @@ entries:
       - "src/layers/common/event_engine.py"
       - "src/layers/common/event_registration.py"
       - "src/layers/common/event_self_service.py"
+      - "src/layers/common/event_effects.py"
+      - "src/layers/common/event_schedule.py"
       - "template.yaml#*Event*Function"
     docs:
       - file: docs/design/events.md

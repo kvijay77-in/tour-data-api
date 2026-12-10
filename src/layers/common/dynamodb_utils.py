@@ -482,3 +482,41 @@ def _do_batch_get_items(
     except ClientError as e:
         print(f"Error batch getting items from {table_name}: {e}")
         raise
+
+
+def shared_table_name(table_name_env: str) -> str:
+    """Resolve a shared table's physical name from its environment variable."""
+    table_name = os.environ.get(table_name_env)
+    if not table_name:
+        raise ValueError(f"Environment variable {table_name_env} not set")
+    return table_name
+
+
+def transact_write(operations: List[Dict[str, Any]]) -> None:
+    """
+    Run one DynamoDB TransactWriteItems call with plain Python values.
+
+    Each operation is ``{"Put"|"Update"|"ConditionCheck"|"Delete": {...}}`` using
+    ``TableName`` plus the usual request fields. ``Item``, ``Key`` and
+    ``ExpressionAttributeValues`` hold plain Python values: the resource's client
+    serialises them, exactly as ``Table.put_item`` does. Raises ``ClientError``
+    (``TransactionCanceledException``) when any condition fails; see
+    ``transaction_cancel_reasons``.
+    """
+    request = []
+    for operation in operations:
+        ((action, params),) = operation.items()
+        converted = dict(params)
+        for field_name in ("Item", "Key", "ExpressionAttributeValues"):
+            if field_name in converted:
+                converted[field_name] = _normalize_dynamodb_numbers(
+                    converted[field_name]
+                )
+        request.append({action: converted})
+    dynamodb.meta.client.transact_write_items(TransactItems=request)
+
+
+def transaction_cancel_reasons(error: ClientError) -> List[str]:
+    """Return the per-operation cancellation codes of a failed transaction."""
+    reasons = error.response.get("CancellationReasons") or []
+    return [str((reason or {}).get("Code") or "None") for reason in reasons]

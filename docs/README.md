@@ -1,5 +1,5 @@
 # Documentation index
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-10_
 
 This index links to the current backend requirements, designs, and operating guides.
 
@@ -11,6 +11,7 @@ This index links to the current backend requirements, designs, and operating gui
 | [Events and hotel logistics](requirements/events.md) | Event activities, baggage custody, and room allocations |
 | [User management](requirements/user-management.md) | Cognito users and tour-scoped staff assignments |
 | [Rider profile](requirements/rider-profile.md) | Profile definitions, ownership, and participation |
+| [Tour registration](requirements/tour-registration.md) | Pre-tour application workflow, applicant statuses, ID formats, and personal codes |
 | [Notifications](requirements/notifications.md) | Inbox, announcements, reminders, and push |
 | [Tour artifacts](requirements/artifacts.md) | Configurable tour- and ride-level files |
 | [Dashboard API](requirements/dashboard.md) | Initial dashboard load, progress refresh, and rider details |
@@ -30,6 +31,7 @@ Requirements are maintained only in `docs/requirements/`. Their implementation c
 | [Notifications](design/notifications.md) | Inbox routing, notification persistence, and push delivery |
 | [Tour artifacts](design/artifacts.md) | Private S3 storage and metadata design |
 | [Rider profile schema](design/rider-profile-schema.md) | Configurable profile attributes and access control |
+| [Tour registration](design/tour-registration.md) | Applicant lifecycle, activity effects, ID sequences, and transactional writes |
 | [Dashboard API](design/dashboard-api.md) | Dashboard endpoint responsibilities and refresh design |
 | [Client app configuration](design/client-configuration.md) | SSM parameters that hand API and Cognito values to the app build pipelines |
 

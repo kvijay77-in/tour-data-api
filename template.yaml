@@ -864,6 +864,152 @@ Resources:
             Path: /v1/tours/{tourId}/riders
             Method: GET
 
+  ListTourApplicantsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/applicants/
+      Handler: list_applicants.lambda_handler
+      Description: List tour registration applicants (APPLICANT_MANAGE)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RiderProfileTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TourDataApi
+            Path: /v1/tours/{tourId}/applicants
+            Method: GET
+
+  GetTourApplicantFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/applicants/
+      Handler: get_applicant.lambda_handler
+      Description: Get one tour registration applicant (APPLICANT_MANAGE)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RiderProfileTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TourDataApi
+            Path: /v1/tours/{tourId}/applicants/{preRegistrationId}
+            Method: GET
+
+  GetMyApplicationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/applicants/
+      Handler: get_my_application.lambda_handler
+      Description: Get the calling rider's own tour application (Rider API)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RiderCognitoUserTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+      Events:
+        RiderHttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RiderApi
+            Path: /v1/tours/{tourId}/applicants/me
+            Method: GET
+
+  ListRegistrationOpenToursFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/tours/
+      Handler: list_registration_open.lambda_handler
+      Description: List tours open for registration (Rider API)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub '${TourMasterTable.Arn}/index/StatusIndex'
+      Events:
+        RiderHttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref RiderApi
+            Path: /v1/tours/registration-open
+            Method: GET
+
+  SearchRiderProfilesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/riders/
+      Handler: search_rider_profiles.lambda_handler
+      Description: Search rider profiles for personal-code administration (ADMINISTRATOR)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref RiderProfileTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourRider-*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TourDataApi
+            Path: /v1/admin/riders/profiles
+            Method: GET
+
+  UpdatePersonalCodeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/riders/
+      Handler: update_personal_code.lambda_handler
+      Description: Set or clear a rider profile's personal code (ADMINISTRATOR)
+      Layers:
+        - !Ref CommonLayer
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AppConfigTable
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt RiderProfileTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub '${RiderProfileTable.Arn}/index/PersonalCodeIndex'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref TourDataApi
+            Path: /v1/admin/riders/profile/{profileId}/personal-code
+            Method: PUT
+
   GetTourRiderNamesFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -981,31 +1127,6 @@ Resources:
           Properties:
             ApiId: !Ref RiderApi
             Path: /v1/riders/profile/{profileId}
-            Method: POST
-
-  RegisterTourRiderFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: src/functions/riders/
-      Handler: register_tour_rider.lambda_handler
-      Description: Register a rider for a tour (rider-initiated)
-      Layers:
-        - !Ref CommonLayer
-      Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref TourMasterTable
-        - DynamoDBReadPolicy:
-            TableName: !Ref RiderProfileTable
-        - Statement:
-            - Effect: Allow
-              Action: [dynamodb:Query, dynamodb:PutItem]
-              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourRider-*'
-      Events:
-        HttpApi:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref TourDataApi
-            Path: /v1/tours/{tourId}/riders
             Method: POST
 
   ExitTourRiderFunction:
@@ -2109,6 +2230,8 @@ Resources:
         - !Ref CommonLayer
       Policies:
         - DynamoDBReadPolicy:
+            TableName: !Ref NotificationRuleTable
+        - DynamoDBReadPolicy:
             TableName: !Ref AppConfigTable
         - Statement:
             - Effect: Allow
@@ -2132,11 +2255,16 @@ Resources:
         - !Ref CommonLayer
       Policies:
         - DynamoDBReadPolicy:
+            TableName: !Ref NotificationRuleTable
+        - DynamoDBReadPolicy:
             TableName: !Ref AppConfigTable
         - Statement:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2244,6 +2372,9 @@ Resources:
                 - dynamodb:PutItem
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2312,11 +2443,23 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt TourMasterTable.Arn
+        - Statement:
+            - Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2336,6 +2479,10 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt TourMasterTable.Arn
+        - Statement:
+            - Effect: Allow
               Action: [dynamodb:GetItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
             - Effect: Allow
@@ -2347,6 +2494,14 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:Scan]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourRider-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2366,11 +2521,23 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !GetAtt TourMasterTable.Arn
+        - Statement:
+            - Effect: Allow
               Action:
                 - dynamodb:GetItem
                 - dynamodb:PutItem
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2388,6 +2555,18 @@ Resources:
       Layers:
         - !Ref CommonLayer
       Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt TourMasterTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt RiderToursTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:BatchWriteItem]
+              Resource:
+                - !GetAtt RiderNotificationTable.Arn
+                - !GetAtt MgmtNotificationTable.Arn
         - DynamoDBReadPolicy:
             TableName: !Ref AppConfigTable
         - DynamoDBReadPolicy:
@@ -2410,6 +2589,12 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:BatchWriteItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Notification-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:Scan, dynamodb:PutItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourRider-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2434,6 +2619,12 @@ Resources:
                 - dynamodb:PutItem
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+            - Effect: Allow
+              Action: [dynamodb:UpdateItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2451,6 +2642,18 @@ Resources:
       Layers:
         - !Ref CommonLayer
       Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt TourMasterTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:PutItem]
+              Resource: !GetAtt RiderToursTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:BatchWriteItem]
+              Resource:
+                - !GetAtt RiderNotificationTable.Arn
+                - !GetAtt MgmtNotificationTable.Arn
         - DynamoDBReadPolicy:
             TableName: !Ref RiderProfileTable
         - DynamoDBReadPolicy:
@@ -2475,6 +2678,12 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:BatchWriteItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Notification-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:Scan, dynamodb:PutItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourRider-*'
       Events:
         RiderHttpApi:
           Type: HttpApi
@@ -2506,6 +2715,9 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         RiderHttpApi:
           Type: HttpApi
@@ -2683,6 +2895,9 @@ Resources:
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventRegistration-*'
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2714,6 +2929,9 @@ Resources:
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventRegistration-*'
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2747,6 +2965,9 @@ Resources:
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventRegistration-*'
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2812,6 +3033,9 @@ Resources:
               Resource:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventRegistration-*'
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-RoomAllocation-*'
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -3888,13 +4112,23 @@ Resources:
                 - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
             - Effect: Allow
               Action: [dynamodb:Query]
-              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-CheckIn-*'
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-CheckIn-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
             - Effect: Allow
               Action: [dynamodb:GetItem]
-              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+                - !GetAtt TourMasterTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:Scan]
+              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TourApplicant-*'
             - Effect: Allow
               Action: [dynamodb:BatchWriteItem]
-              Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Notification-*'
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Notification-*'
+                - !GetAtt RiderNotificationTable.Arn
       Events:
         HttpApi:
           Type: HttpApi

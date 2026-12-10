@@ -8,6 +8,12 @@ the Rider API own-data rule always comes from the caller's login:
     -> ``TourRider-{tourId}`` row (``ProfileIdIndex``) -> ``riderId``
 
 A rider ID supplied in a request body is never trusted.
+
+Applicants (pre-tour participants of APPLICANT-scope events) resolve the same
+way, ending at ``TourApplicant-{tourId}`` (``ProfileIdIndex``) instead:
+
+    JWT ``sub`` -> ``RiderCognitoUser`` -> ``profileId``
+    -> ``TourApplicant-{tourId}`` row -> ``preRegistrationId``
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
+from applicant_service import get_applicant_by_profile
 from dynamodb_utils import query_tour_items
 from logger import get_logger
 from models import TourRiderStatus
@@ -83,6 +90,22 @@ def _find_tour_rider_by_profile(
     return items[0] if items else None
 
 
+def resolve_caller_profile_id(event: Dict[str, Any]) -> Optional[str]:
+    """Resolve the caller's rider profile ID from the login, or None."""
+    claims = _claims(event)
+    candidates = [
+        get_jwt_sub(event),
+        claims.get("username"),
+        claims.get("cognito:username"),
+    ]
+    for candidate in candidates:
+        if candidate:
+            profile_id = resolve_profile_id_for_sub(str(candidate))
+            if profile_id:
+                return profile_id
+    return None
+
+
 def resolve_caller_tour_rider(
     event: Dict[str, Any],
     tour_id: str,
@@ -93,18 +116,7 @@ def resolve_caller_tour_rider(
     ``tourRider`` row, or ``(None, 403 RIDER_NOT_IN_TOUR)`` when there is no
     link, profile or ``TourRider`` row.
     """
-    claims = _claims(event)
-    candidates = [
-        get_jwt_sub(event),
-        claims.get("username"),
-        claims.get("cognito:username"),
-    ]
-    profile_id = None
-    for candidate in candidates:
-        if candidate:
-            profile_id = resolve_profile_id_for_sub(str(candidate))
-            if profile_id:
-                break
+    profile_id = resolve_caller_profile_id(event)
     if not profile_id:
         return None, rider_not_in_tour_response(
             "No rider profile is linked to this login"
@@ -169,6 +181,45 @@ def require_own_rider_data(
         return None
     identity, _ = resolve_caller_tour_rider(event, tour_id)
     if identity and identity["riderId"] == rider_id:
+        return None
+    return error_response(
+        error_code="NOT_OWN_DATA",
+        message="You can only read your own rider data",
+        status_code=403,
+    )
+
+
+def resolve_caller_applicant(
+    event: Dict[str, Any],
+    tour_id: str,
+) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Resolve the caller's profile and their applicant row for a tour.
+
+    Returns ``(profileId, applicant_or_None, None)``, or
+    ``(None, None, 403 RIDER_NOT_IN_TOUR)`` when no profile is linked to the login.
+    A missing applicant row is not an error here: pre-registration creates it.
+    """
+    profile_id = resolve_caller_profile_id(event)
+    if not profile_id:
+        return (
+            None,
+            None,
+            rider_not_in_tour_response("No rider profile is linked to this login"),
+        )
+    return profile_id, get_applicant_by_profile(tour_id, profile_id), None
+
+
+def require_own_participant_data(
+    event: Dict[str, Any], tour_id: str, participant_id: str
+) -> Optional[Dict[str, Any]]:
+    """Own-data rule for a path that may hold a Rider ID or a pre-registration ID."""
+    if not is_rider_caller(event):
+        return None
+    identity, _ = resolve_caller_tour_rider(event, tour_id)
+    if identity and identity["riderId"] == participant_id:
+        return None
+    _profile_id, applicant, _error = resolve_caller_applicant(event, tour_id)
+    if applicant and applicant.get("preRegistrationId") == participant_id:
         return None
     return error_response(
         error_code="NOT_OWN_DATA",

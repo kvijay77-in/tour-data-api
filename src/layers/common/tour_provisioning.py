@@ -19,6 +19,7 @@ Tour-specific tables:
 - EventRegistration-{tourId}: Rider registrations for event occurrences
 - Hotel-{tourId}: Hotel master data
 - RoomAllocation-{tourId}: Per-night room allocation data
+- TourApplicant-{tourId}: Tour registration applicants (pre-registration ID)
 """
 
 import os
@@ -276,6 +277,34 @@ TOUR_TABLE_DEFINITIONS = {
                 "KeySchema": [
                     {"AttributeName": "hotelId", "KeyType": "HASH"},
                     {"AttributeName": "stayDate", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            },
+        ],
+    },
+    "TourApplicant": {
+        "AttributeDefinitions": [
+            {"AttributeName": "preRegistrationId", "AttributeType": "S"},
+            {"AttributeName": "profileId", "AttributeType": "S"},
+            {"AttributeName": "status", "AttributeType": "S"},
+            {"AttributeName": "appliedAt", "AttributeType": "S"},
+        ],
+        "KeySchema": [
+            {"AttributeName": "preRegistrationId", "KeyType": "HASH"},
+        ],
+        "GlobalSecondaryIndexes": [
+            {
+                "IndexName": "ProfileIdIndex",
+                "KeySchema": [
+                    {"AttributeName": "profileId", "KeyType": "HASH"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            },
+            {
+                "IndexName": "StatusIndex",
+                "KeySchema": [
+                    {"AttributeName": "status", "KeyType": "HASH"},
+                    {"AttributeName": "appliedAt", "KeyType": "RANGE"},
                 ],
                 "Projection": {"ProjectionType": "ALL"},
             },

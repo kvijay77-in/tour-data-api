@@ -298,6 +298,22 @@ class TestGroupPermissionsMapping:
         from rbac import GROUP_PERMISSIONS
         assert 'UNKNOWN_GROUP' not in GROUP_PERMISSIONS
 
+    def test_applicant_manage_is_admin_and_super_user_only(self):
+        from rbac import GROUP_PERMISSIONS, Permission
+        holders = {
+            group for group, permissions in GROUP_PERMISSIONS.items()
+            if Permission.APPLICANT_MANAGE in permissions
+        }
+        assert holders == {'ADMINISTRATOR', 'SUPER_USER'}
+
+    def test_personal_code_manage_is_admin_only(self):
+        from rbac import GROUP_PERMISSIONS, Permission
+        holders = {
+            group for group, permissions in GROUP_PERMISSIONS.items()
+            if Permission.PERSONAL_CODE_MANAGE in permissions
+        }
+        assert holders == {'ADMINISTRATOR'}
+
 
 class TestGetUserPermissions:
     def test_administrator_gets_all_permissions(self):

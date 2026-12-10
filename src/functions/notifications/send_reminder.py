@@ -1,7 +1,10 @@
 import sys
 
 from notification_common import get_jwt_claim, parse_json_body
-from dynamodb_utils import get_tour_item, query_tour_items, scan_tour_items
+import applicant_service
+import event_effects
+import event_schedule
+from dynamodb_utils import get_item, get_tour_item, query_tour_items, scan_tour_items
 from logger import get_logger, log_event
 from models import TourRiderStatus, is_cancelled_checkin_item
 from notification_service import notify
@@ -15,6 +18,9 @@ logger = get_logger(__name__)
 
 RIDE_REMINDER = "RIDE_CHECKIN_NOT_STARTED"
 EVENT_REMINDER = "EVENT_CHECKIN_NOT_STARTED"
+APPLICANT_REMINDER = "APPLICANT_ACTIVITY"
+APPLICANT_RULES = {"APPLICANT_ACTIVITY_OPEN", "APPLICANT_ACTIVITY_REMINDER"}
+MAX_APPLICANT_RECIPIENTS = 1000
 
 
 def _eligible_rider_ids(tour_id):
@@ -79,6 +85,123 @@ def _event_not_started_riders(tour_id, event_id, occurrence_id):
     )
 
 
+def _applicant_activity_recipients(
+    tour_id, event_id, occurrence_id, activity_id, rule_id
+):
+    """Profiles of applicants eligible for the activity (and not yet recorded for
+    ``APPLICANT_ACTIVITY_REMINDER``), plus the shared message context.
+
+    Raises LookupError(code) when the event, occurrence or activity is missing.
+    """
+    event_definition = get_tour_item("Event", tour_id, {"eventId": event_id})
+    if not event_definition or not event_effects.is_applicant_event(event_definition):
+        raise LookupError("EVENT_NOT_FOUND")
+    if not occurrence_id.startswith(f"{event_id}#"):
+        raise LookupError("OCCURRENCE_NOT_FOUND")
+    occurrence = get_tour_item(
+        "EventOccurrence",
+        tour_id,
+        {"eventId": event_id, "dateSeq": occurrence_id.split("#", 1)[1]},
+    )
+    if not occurrence:
+        raise LookupError("OCCURRENCE_NOT_FOUND")
+    activity = next(
+        (
+            item
+            for item in event_definition.get("activities") or []
+            if item.get("activityId") == activity_id
+        ),
+        None,
+    )
+    if not activity:
+        raise LookupError("ACTIVITY_NOT_FOUND")
+
+    eligible = applicant_service.eligible_statuses(activity)
+    applicants = [
+        item
+        for item in applicant_service.all_applicants(tour_id)
+        if item.get("status") in eligible and item.get("profileId")
+    ]
+    if rule_id == "APPLICANT_ACTIVITY_REMINDER":
+        recorded = {
+            row.get("riderId")
+            for row in query_tour_items(
+                "EventActivityLogs",
+                tour_id,
+                key_condition_expression="occurrenceId = :occurrenceId",
+                expression_values={":occurrenceId": occurrence_id},
+            )
+            if row.get("activityId") == activity_id and not row.get("cancelledAt")
+        }
+        applicants = [
+            item for item in applicants if item.get("preRegistrationId") not in recorded
+        ]
+    applicants.sort(
+        key=lambda item: applicant_service.participant_number(
+            item.get("preRegistrationId")
+        )
+    )
+    tour = get_item("TOUR_MASTER_TABLE", {"tourId": tour_id}) or {}
+    opens_on, closes_on = event_schedule.activity_window(occurrence, activity)
+    context_payload = {
+        "tourId": tour_id,
+        "tourName": tour.get("name") or tour_id,
+        "eventId": event_id,
+        "occurrenceId": occurrence_id,
+        "activityId": activity_id,
+        "activityName": activity.get("name") or activity_id,
+        "opensOn": opens_on,
+        "closesOn": closes_on,
+    }
+    return [item["profileId"] for item in applicants], context_payload
+
+
+def _send_applicant_reminder(body, tour_id, actor):
+    event_id = body.get("eventId")
+    occurrence_id = body.get("occurrenceId")
+    activity_id = body.get("activityId")
+    rule_id = body.get("ruleId")
+    for field_name, value in (
+        ("eventId", event_id),
+        ("occurrenceId", occurrence_id),
+        ("activityId", activity_id),
+    ):
+        if not isinstance(value, str) or not value:
+            return bad_request_response(
+                f"{field_name} is required for {APPLICANT_REMINDER}"
+            )
+    if rule_id not in APPLICANT_RULES:
+        return bad_request_response(
+            f"ruleId must be one of: {', '.join(sorted(APPLICANT_RULES))}"
+        )
+    try:
+        profile_ids, context_payload = _applicant_activity_recipients(
+            tour_id, event_id, occurrence_id, activity_id, rule_id
+        )
+    except LookupError as exc:
+        code = str(exc.args[0])
+        return error_response(code, "Not found.", status_code=404)
+
+    truncated = len(profile_ids) > MAX_APPLICANT_RECIPIENTS
+    profile_ids = profile_ids[:MAX_APPLICANT_RECIPIENTS]
+    if not profile_ids:
+        return success_response({"notificationId": None, "targetCount": 0})
+    notification_id = notify(
+        rule_id=rule_id,
+        tour_id=tour_id,
+        context=context_payload,
+        audience_override=[f"PROFILE#{profile_id}" for profile_id in profile_ids],
+        actor=actor,
+    )
+    return success_response(
+        {
+            "notificationId": notification_id,
+            "targetCount": len(profile_ids),
+            "truncated": truncated,
+        }
+    )
+
+
 @api_handler("Failed to send reminder")
 def lambda_handler(event, context):
     try:
@@ -90,15 +213,18 @@ def lambda_handler(event, context):
         body = parse_json_body(event)
         reminder_type = body.get("reminderType")
         tour_id = body.get("tourId")
-        if reminder_type not in {RIDE_REMINDER, EVENT_REMINDER}:
+        if reminder_type not in {RIDE_REMINDER, EVENT_REMINDER, APPLICANT_REMINDER}:
             return bad_request_response(
-                f"reminderType must be one of: {RIDE_REMINDER}, {EVENT_REMINDER}"
+                f"reminderType must be one of: {RIDE_REMINDER}, {EVENT_REMINDER}, "
+                f"{APPLICANT_REMINDER}"
             )
         if not isinstance(tour_id, str) or not tour_id:
             return bad_request_response("tourId is required")
 
         actor = get_jwt_claim(event, "sub", "system")
         reminder_rule_id = body.get("ruleId")
+        if reminder_type == APPLICANT_REMINDER:
+            return _send_applicant_reminder(body, tour_id, actor)
 
         if reminder_type == RIDE_REMINDER:
             ride_id = body.get("rideId")

@@ -1,5 +1,5 @@
 # Notifications design
-_Last updated: 2026-11-11_
+_Last updated: 2026-12-10_
 
 This document defines the approved notification framework for `tour-data-api`. It is the backend source of truth for notification data model, routing, APIs, and push delivery.
 
@@ -142,7 +142,7 @@ The API Gateway still declares the previous `/v1/tours/{tourId}/notifications` h
 - PK `tourId`
 - SK `status`
 
-Used for status/applicant audience fan-out.
+Used for status/applicant audience fan-out. Rows are written by the [tour registration](tour-registration.md) workflow on every applicant status change, so `TOUR#<t>#STATUS#<s>` and `TOUR#<t>#APPLICANTS` resolve to applicants.
 
 ## 4) Audience expression support
 
@@ -214,10 +214,16 @@ Business handlers should call `notify()` non-blocking for:
 - `CHECKIN_CREATED`
 - `CHECKIN_CANCELLED`
 - `EVENT_COMPLETED_BY_RIDER` (when event definition enables completion notification)
-- `REGISTRATION_STATUS_CHANGED` (personal)
+- `REGISTRATION_STATUS_CHANGED` (personal; applicant decision or withdrawal)
+- `APPLICANT_PRE_REGISTERED` (personal) and `APPLICANT_REVIEW_PENDING` (administrators and super users) on pre-registration
+- `RIDER_ID_ALLOCATED` (personal)
+- the activity's `notifyOnRecordRuleId` (e.g. `APPLICANT_ADDON_SELECTED`) after an applicant record, sent with a `PROFILE#{profileId}` audience override
 - `HOTEL_ALLOCATION_PUBLISHED` (when applicable)
 - `RIDE_CHECKIN_REMINDER` (admin reminder)
 - `EVENT_CHECKIN_REMINDER` (admin reminder + event-level allow switch)
+- `APPLICANT_ACTIVITY_OPEN` / `APPLICANT_ACTIVITY_REMINDER` (admin reminder `reminderType=APPLICANT_ACTIVITY`): one notification whose audiences are overridden with the `PROFILE#` of each status-eligible applicant (the reminder rule only those with no record yet), capped at 1000 recipients
+
+Applicant notification context: `tourId`, `tourName`, `eventId`, `eventName`, `activityId`, `activityName`, `profileId`, `riderName`, `preRegistrationId`, `riderId`, `status`, `statusLabel`, `closesOn`. Rider taps open the `TourRegistration` screen with `tourId`.
 
 Rules not seeded are no-op.
 
@@ -277,10 +283,18 @@ Completion means the rider has non-cancelled outcomes for all event activities t
   {"ruleId":"RIDE_CHECKIN_REMINDER","category":"ALERT","audiences":["TOUR#{tourId}#RIDER#{riderId}"]},
   {"ruleId":"EVENT_CHECKIN_REMINDER","category":"ALERT","audiences":["TOUR#{tourId}#RIDER#{riderId}"]},
   {"ruleId":"RIDER_EXITED","category":"PERSONAL","audiences":["PROFILE#{profileId}"]},
-  {"ruleId":"REGISTRATION_STATUS_CHANGED","category":"PERSONAL","audiences":["PROFILE#{profileId}"]},
+  {"ruleId":"REGISTRATION_STATUS_CHANGED","category":"PERSONAL","audiences":["PROFILE#{profileId}"],"version":2},
+  {"ruleId":"APPLICANT_PRE_REGISTERED","category":"PERSONAL","audiences":["PROFILE#{profileId}"]},
+  {"ruleId":"APPLICANT_REVIEW_PENDING","category":"SYSTEM","audiences":["GROUP#ADMINISTRATOR","GROUP#SUPER_USER"]},
+  {"ruleId":"RIDER_ID_ALLOCATED","category":"PERSONAL","audiences":["PROFILE#{profileId}"]},
+  {"ruleId":"APPLICANT_ACTIVITY_OPEN","category":"ANNOUNCEMENT","audiences":["PROFILE#{profileId}"],"allowOverride":true},
+  {"ruleId":"APPLICANT_ACTIVITY_REMINDER","category":"ALERT","audiences":["PROFILE#{profileId}"],"allowOverride":true},
+  {"ruleId":"APPLICANT_ADDON_SELECTED","category":"PERSONAL","audiences":["PROFILE#{profileId}"],"allowOverride":true},
   {"ruleId":"HOTEL_ALLOCATION_PUBLISHED","category":"SYSTEM","audiences":["TOUR#{tourId}#APP#RIDER"]}
 ]
 ```
+
+`scripts/seed_notification_rules.py` keeps existing rules unless the seed carries a newer `version`; then the stored rule is overwritten. `REGISTRATION_STATUS_CHANGED` is at version 2 (pre-registration ID and status label in the message, target `TourRegistration`), so re-running the seed updates deployed copies.
 
 ## 13) Cost note
 

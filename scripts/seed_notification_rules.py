@@ -246,13 +246,134 @@ def _default_rules(now_iso: str):
             "category": "PERSONAL",
             "audiences": ["PROFILE#{profileId}"],
             "titleTemplate": "Registration status changed",
-            "messageTemplate": "Your registration status for tour {tourId} is now {status}.",
+            "messageTemplate": (
+                "Your registration {preRegistrationId} for {tourName} is now "
+                "{statusLabel}."
+            ),
             "push": True,
             "priority": "NORMAL",
             "androidChannel": "general",
-            "target": {"screen": "RiderTours", "paramKeys": ["tourId"]},
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
             "ttlHours": 168,
             "allowOverride": False,
+            # Version 2: tour registration workflow (re-seeded over version 1).
+            "version": 2,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "APPLICANT_PRE_REGISTERED",
+            "enabled": True,
+            "category": "PERSONAL",
+            "audiences": ["PROFILE#{profileId}"],
+            "titleTemplate": "Pre-registration received",
+            "messageTemplate": (
+                "You are pre-registered for {tourName}. Your pre-registration ID is "
+                "{preRegistrationId}."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": False,
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "APPLICANT_REVIEW_PENDING",
+            "enabled": True,
+            "category": "SYSTEM",
+            "audiences": ["GROUP#ADMINISTRATOR", "GROUP#SUPER_USER"],
+            "titleTemplate": "New tour applicant",
+            "messageTemplate": (
+                "{riderName} ({preRegistrationId}) pre-registered for {tourName} and is "
+                "waiting for review."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "Applicants", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": False,
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "RIDER_ID_ALLOCATED",
+            "enabled": True,
+            "category": "PERSONAL",
+            "audiences": ["PROFILE#{profileId}"],
+            "titleTemplate": "You are registered",
+            "messageTemplate": (
+                "You are registered for {tourName}. Your Rider ID is {riderId}."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": False,
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "APPLICANT_ACTIVITY_OPEN",
+            "enabled": True,
+            "category": "ANNOUNCEMENT",
+            "audiences": ["PROFILE#{profileId}"],
+            "titleTemplate": "{activityName} is open",
+            "messageTemplate": (
+                "{activityName} for {tourName} is open until {closesOn}."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": True,
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "APPLICANT_ACTIVITY_REMINDER",
+            "enabled": True,
+            "category": "ALERT",
+            "audiences": ["PROFILE#{profileId}"],
+            "titleTemplate": "Reminder: {activityName}",
+            "messageTemplate": (
+                "Please complete {activityName} for {tourName} by {closesOn}."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": True,
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        },
+        {
+            "ruleId": "APPLICANT_ADDON_SELECTED",
+            "enabled": True,
+            "category": "PERSONAL",
+            "audiences": ["PROFILE#{profileId}"],
+            "titleTemplate": "Add-on selection received",
+            "messageTemplate": (
+                "We received your {activityName} selection for {tourName}. The organizers "
+                "will share payment details."
+            ),
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": "TourRegistration", "paramKeys": ["tourId"]},
+            "ttlHours": 168,
+            "allowOverride": True,
             "version": 1,
             "updatedAt": now_iso,
             "updatedBy": "seed-script",
@@ -293,13 +414,14 @@ def main():
     for rule in rules:
         rule_id = rule["ruleId"]
         existing = table.get_item(Key={"ruleId": rule_id}).get("Item")
-        if existing:
+        # Existing rules are kept unless the seed carries a newer version.
+        if existing and int(existing.get("version") or 1) >= int(rule["version"]):
             skipped += 1
             print(f"{rule_id} already exists; skipping")
             continue
         table.put_item(Item=rule)
         seeded += 1
-        print(f"Seeded {rule_id}")
+        print(f"{'Updated' if existing else 'Seeded'} {rule_id}")
 
     print(f"Done. Seeded={seeded}, Skipped={skipped}, Total={len(rules)}")
 

@@ -1,0 +1,132 @@
+# =============================================================================
+# Tour Registration Scenario (APPLICANT-scope event)
+# =============================================================================
+# Creates a tour registration event (participantScope APPLICANT) on a
+# provisioned PLANNING tour, and applicants from existing rider profiles spread
+# across every registration status, with decision, fee, roommate and add-on
+# records and Rider IDs for the REGISTERED subset.
+#
+# Prerequisites:
+#   - the tour exists in TourMaster, is provisioned (TourApplicant table exists)
+#     and is in PLANNING status
+#   - enough RiderProfile items that are not yet in the tour (sum of status_mix)
+#
+# Usage:
+#   python scripts/simulate/generate_data.py \
+#       --scenario scripts/simulate/scenarios/tour_registration.yaml --dry-run
+#   python scripts/simulate/generate_data.py \
+#       --scenario scripts/simulate/scenarios/tour_registration.yaml
+#   python scripts/simulate/generate_data.py \
+#       --scenario scripts/simulate/scenarios/tour_registration.yaml --clean-only
+# =============================================================================
+
+scenario:
+  type: tour_registration_generation
+  mode: create
+  name: "Tour Registration Simulation"
+  description: "Applicants in every registration status for a PLANNING tour"
+
+aws:
+  stack_name: dev
+
+tour:
+  tour_id: TOT-2027
+
+date_strategy:
+  anchor_date: today
+
+# Optional ID_SEQUENCE TOUR#<tourId> override (written to AppConfig). Kinds left
+# out use the DEFAULT item.
+id_sequence:
+  PRE_REGISTRATION: { prefix: P, startAt: 1, maxValue: 999, padLength: 0 }
+  RIDER: { prefix: R, startAt: 1, maxValue: 999, padLength: 0 }
+
+event:
+  event_id: EVT-JOINTOUR
+  event_name: "Join the tour"
+  location: "Online"
+  self_service_allowed: true
+  # Event startDate/endDate as day offsets from the anchor date.
+  window: { start_offset_days: -30, end_offset_days: 45 }
+  occurrence:
+    seq: 1
+    start_offset_days: -30
+    end_offset_days: 45
+    state: ACTIVE            # ACTIVE | PLANNED
+  activities:
+    - activity_id: ACT-001
+      name: "Pre-register"
+      sequence_no: 0
+      effect: CREATE_PARTICIPANT
+      self_service_allowed: true
+    - activity_id: ACT-002
+      name: "Confirm participation"
+      sequence_no: 1
+      effect: SET_STATUS
+      eligible_statuses: [PRE_REGISTERED, WAIT_LISTED, NOT_ACCEPTED]
+      decision_options:
+        - { value: ACCEPT, label: "Confirm", targetStatus: CONFIRMED }
+        - { value: WAITLIST, label: "Wait-list", targetStatus: WAIT_LISTED }
+        - { value: REJECT, label: "Not accepted", targetStatus: NOT_ACCEPTED }
+    - activity_id: ACT-003
+      name: "Tour fee payment"
+      sequence_no: 2
+      effect: SET_STATUS
+      eligible_statuses: [CONFIRMED]
+      closes_offset_days: 30
+      decision_options:
+        - { value: PAID, label: "Fee paid", targetStatus: TOUR_FEE_PAID }
+    - activity_id: ACT-004
+      name: "Add-on selection"
+      sequence_no: 3
+      effect: CAPTURE_INPUT
+      self_service_allowed: true
+      eligible_statuses: [TOUR_FEE_PAID]
+      notify_on_record_rule_id: APPLICANT_ADDON_SELECTED
+      input_fields:
+        - key: addons
+          label: "Add-ons"
+          type: MULTI_SELECT
+          options:
+            - { value: SINGLE_OCCUPANCY, label: "Single occupancy" }
+            - { value: EXTRA_NIGHT, label: "Extra night" }
+    - activity_id: ACT-005
+      name: "Roommate preference"
+      sequence_no: 4
+      effect: CAPTURE_INPUT
+      self_service_allowed: true
+      eligible_statuses: [TOUR_FEE_PAID]
+      input_fields:
+        - key: roommate
+          label: "Roommate pre-registration ID"
+          type: PARTICIPANT_REF
+          required: true
+          refAllowedStatuses: [TOUR_FEE_PAID, REGISTERED]
+    - activity_id: ACT-006
+      name: "Withdraw registration"
+      sequence_no: 5
+      effect: WITHDRAW_PARTICIPANT
+      self_service_allowed: true
+    - activity_id: ACT-007
+      name: "Allocate Rider ID"
+      sequence_no: 6
+      effect: ALLOCATE_RIDER_ID
+      eligible_statuses: [TOUR_FEE_PAID]
+
+applicants:
+  status_mix:
+    PRE_REGISTERED: 10
+    WAIT_LISTED: 5
+    NOT_ACCEPTED: 5
+    CONFIRMED: 10
+    TOUR_FEE_PAID: 10
+    REGISTERED: 15
+    WITHDRAWN: 5
+  roommates: { mutual_pairs: 6, one_way: 4 }
+  addons: { SINGLE_OCCUPANCY: 3, EXTRA_NIGHT: 2 }
+  # REGISTERED applicants whose profile has no personalCode (allocation warning).
+  include_personal_code_gaps: 3
+
+options:
+  seed: 42
+  clean_before_load: true

@@ -33,23 +33,24 @@ class TestRiderIdValidation:
     
     def test_valid_rider_ids(self):
         """Test valid Rider ID formats"""
-        valid_ids = ['R1', 'R2', 'R10', 'R57', 'R87', 'R102', 'R999']
+        valid_ids = ['R1', 'R2', 'R10', 'R57', 'R87', 'R102', 'R999',
+                     # configurable ID_SEQUENCE formats: padding, other prefixes, larger ranges
+                     'R001', 'R1000', 'P1', 'P12', 'TOT7', 'ABCD123456']
         for rider_id in valid_ids:
             validate_rider_id(rider_id)  # Should not raise
-    
+
     def test_invalid_rider_id_format(self):
         """Test invalid Rider ID formats"""
-        invalid_ids = ['R01', 'R001', 'r1', 'R', '1', 'R1000', 'RIDER1']
+        invalid_ids = ['r1', 'R', '1', 'RIDER1', 'R1234567', 'R-1', 'PENDING-abcd1234', '', None]
         for rider_id in invalid_ids:
             with pytest.raises(ValidationError):
                 validate_rider_id(rider_id)
-    
-    def test_rider_id_out_of_range(self):
-        """Test Rider ID number out of range"""
-        with pytest.raises(ValidationError):
-            validate_rider_id('R0')
-        with pytest.raises(ValidationError):
-            validate_rider_id('R1000')
+
+    def test_rider_id_number_must_be_positive(self):
+        """An all-zero number is never issued"""
+        for rider_id in ('R0', 'R000', 'P0'):
+            with pytest.raises(ValidationError):
+                validate_rider_id(rider_id)
 
 
 class TestTourIdValidation:

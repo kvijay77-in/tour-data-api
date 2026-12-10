@@ -16,6 +16,7 @@ sys.path.insert(0, 'src/functions/users')
 
 
 MOCK_TOUR_ID = 'TestTour-2026'
+TEST_TODAY = '2026-02-10'
 
 # create_tour_user derives username/email/name from the managed Cognito user,
 # so tests stub a client that synthesizes one for any valid sub-shaped filter.
@@ -59,7 +60,7 @@ def event_engine_env():
 
 
 @pytest.fixture
-def event_engine_setup(event_engine_env):
+def event_engine_setup(event_engine_env, monkeypatch):
     with mock_aws():
         dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
         dynamodb.create_table(
@@ -206,6 +207,9 @@ def event_engine_setup(event_engine_env):
         os.environ['MGMT_USER_POOL_ID'] = 'test-mgmt-pool'
         import event_engine
         event_engine.cognito_client = _FakeManagedUserCognitoClient()
+        # Occurrence and activity windows are checked against the UTC date; pin it
+        # to the fixtures' occurrence date.
+        monkeypatch.setattr(event_engine, 'utc_today_iso', lambda: TEST_TODAY)
 
         yield dynamodb
 
@@ -243,6 +247,8 @@ def test_create_event_and_occurrence_flow(event_engine_setup):
                 'eventId': 'EVT-REG',
                 'eventName': 'Day 0 Registration',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': True,
                 'defaultAllowedTypeCodes': ['1'],
@@ -281,6 +287,8 @@ def test_activity_override_null_clears_self_service_value(event_engine_setup):
         'eventId': 'EVT-REG',
         'eventName': 'Day 0 Registration',
         'eventType': 'SINGLE',
+        'startDate': '2026-02-01',
+        'endDate': '2026-02-28',
         'location': 'Venue',
         'sequenceEnforced': True,
         'defaultAllowedTypeCodes': ['1'],
@@ -353,22 +361,28 @@ def test_occurrence_null_clears_self_service_value(event_engine_setup):
     assert invalid_response['statusCode'] == 400
 
 
-def test_event_activity_flags_reject_null(event_engine_setup):
+def test_event_activity_self_service_accepts_null_and_rejects_non_bool(event_engine_setup):
     import dynamodb_utils
     import event_engine
     dynamodb_utils.TABLES = {}
     dynamodb_utils.dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
+
+    # Gate model: null on an activity means "follow the event".
+    normalised = event_engine._normalise_activity({
+        'activityId': 'ACT-001',
+        'name': 'Activity',
+        'sequenceNo': 0,
+        'selfServiceAllowed': None,
+    })
+    assert normalised.selfServiceAllowed is None
 
     with pytest.raises(event_engine.ValidationError):
         event_engine._normalise_activity({
             'activityId': 'ACT-001',
             'name': 'Activity',
             'sequenceNo': 0,
-            'selfServiceAllowed': None,
+            'selfServiceAllowed': 'yes',
         })
-
-    with pytest.raises(event_engine.ValidationError):
-        event_engine._bool_if_present({'selfServiceAllowed': None}, 'selfServiceAllowed')
 
 
 def test_legacy_event_fields_are_ignored_and_never_returned(event_engine_setup):
@@ -389,6 +403,8 @@ def test_legacy_event_fields_are_ignored_and_never_returned(event_engine_setup):
                 'eventId': 'EVT-LEGACY',
                 'eventName': 'Legacy input',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': [],
@@ -417,6 +433,8 @@ def test_legacy_event_fields_are_ignored_and_never_returned(event_engine_setup):
         'eventId': 'EVT-OLDSTORED',
         'eventName': 'Old stored fields',
         'eventType': 'SINGLE',
+        'startDate': '2026-02-01',
+        'endDate': '2026-02-28',
         'location': 'Venue',
         'sequenceEnforced': False,
         'defaultAllowedTypeCodes': [],
@@ -470,6 +488,8 @@ def _store_registration_event(dynamodb_utils, registration_enabled=True, occurre
         'eventId': 'EVT-REG',
         'eventName': 'Registration',
         'eventType': 'SINGLE',
+        'startDate': '2026-02-01',
+        'endDate': '2026-02-28',
         'location': 'Venue',
         'sequenceEnforced': False,
         'defaultAllowedTypeCodes': ['1'],
@@ -717,6 +737,8 @@ def test_create_hotel_and_tour_user(event_engine_setup):
                 'eventId': 'EVT-BAGLOAD',
                 'eventName': 'Baggage Loading',
                 'eventType': 'REPEATING',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Origin hotel',
                 'sequenceEnforced': True,
                 'defaultAllowedTypeCodes': ['1'],
@@ -775,6 +797,8 @@ def test_event_read_endpoints_require_read_permission(event_engine_setup):
                 'eventId': 'EVT-READ',
                 'eventName': 'Read Protected Event',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': ['1'],
@@ -846,6 +870,8 @@ def test_create_activity_record_allows_opt_out_without_type_code(event_engine_se
                 'eventId': 'EVT-OPT',
                 'eventName': 'Optional Scan Event',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': ['1'],
@@ -936,6 +962,8 @@ def test_create_activity_record_requires_type_code_for_non_opt_out(event_engine_
                 'eventId': 'EVT-REQ',
                 'eventName': 'Required Type Event',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': ['1'],
@@ -1014,6 +1042,8 @@ def test_update_event_definition_updates_allowed_codes_and_activities(event_engi
                 'eventId': 'EVT-UPD',
                 'eventName': 'Needs Update',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': ['1'],
@@ -1065,6 +1095,8 @@ def test_update_event_definition_rejects_invalid_activity_order(event_engine_set
                 'eventId': 'EVT-BAD',
                 'eventName': 'Bad Update Event',
                 'eventType': 'SINGLE',
+                'startDate': '2026-02-01',
+                'endDate': '2026-02-28',
                 'location': 'Venue',
                 'sequenceEnforced': False,
                 'defaultAllowedTypeCodes': ['1'],

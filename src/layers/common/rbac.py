@@ -114,6 +114,12 @@ class Permission(str, Enum):
     EVENT_REGISTRATION_MANAGE = "EVENT_REGISTRATION_MANAGE"
     """List event occurrence registrations and register/un-register riders as staff."""
 
+    APPLICANT_MANAGE = "APPLICANT_MANAGE"
+    """Read tour applicants and record staff activities of APPLICANT-scope events."""
+
+    PERSONAL_CODE_MANAGE = "PERSONAL_CODE_MANAGE"
+    """Search rider profiles and set or clear their personal code."""
+
 
 # ============================================================================
 # GROUP → PERMISSION MAPPING
@@ -142,6 +148,8 @@ GROUP_PERMISSIONS: Dict[str, List[Permission]] = {
         Permission.HOTEL_ALLOC_MANAGE,
         Permission.USER_MANAGE,
         Permission.EVENT_REGISTRATION_MANAGE,
+        Permission.APPLICANT_MANAGE,
+        Permission.PERSONAL_CODE_MANAGE,
     ],
     "SUPER_USER": [
         Permission.READ,
@@ -155,6 +163,7 @@ GROUP_PERMISSIONS: Dict[str, List[Permission]] = {
         Permission.EVENT_SCAN,
         Permission.HOTEL_ALLOC_MANAGE,
         Permission.EVENT_REGISTRATION_MANAGE,
+        Permission.APPLICANT_MANAGE,
     ],
     "HOTEL_STAFF": [
         Permission.READ,

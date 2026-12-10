@@ -144,7 +144,7 @@ class TestProvisionTourTables:
             MOCK_TOUR_ID,
             ignore_existing=True,
         )
-        assert len(created) == 13
+        assert len(created) == 14
 
         # Verify table names
         expected_prefix = f"{MOCK_STACK_NAME}-"
@@ -173,6 +173,7 @@ class TestProvisionTourTables:
             f"{MOCK_STACK_NAME}-EventRegistration-{MOCK_TOUR_ID}",
             f"{MOCK_STACK_NAME}-Hotel-{MOCK_TOUR_ID}",
             f"{MOCK_STACK_NAME}-RoomAllocation-{MOCK_TOUR_ID}",
+            f"{MOCK_STACK_NAME}-TourApplicant-{MOCK_TOUR_ID}",
         ]
         assert sorted(created) == sorted(expected_names)
 

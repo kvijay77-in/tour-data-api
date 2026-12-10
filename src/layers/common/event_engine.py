@@ -20,6 +20,7 @@ from botocore.exceptions import ClientError
 from dynamodb_utils import (
     batch_get_items,
     get_item,
+    get_table,
     get_tour_item,
     get_tour_table,
     put_tour_item,
@@ -29,6 +30,8 @@ from dynamodb_utils import (
 )
 from models import (
     ActivityDefinition,
+    ActivityEffect,
+    ApplicantStatus,
     ActivityOverride,
     BaggageStatus,
     EventActivityRecord,
@@ -40,6 +43,7 @@ from models import (
     Hotel,
     SELF_SERVICE_METHOD,
     HotelUploadStatus,
+    ParticipantScope,
     RoomAllocation,
     TourRiderStatus,
     UserRole,
@@ -75,13 +79,17 @@ from validation import (
 )
 from logger import get_logger
 from notification_service import notify
-from self_service_policy import activity_self_service_allowed
+from self_service_policy import activity_self_service_allowed, is_staff_only_effect
 from rider_identity import (
     is_rider_caller,
-    require_own_rider_data,
+    require_own_participant_data,
+    resolve_caller_applicant,
     resolve_caller_tour_rider,
 )
+import applicant_service
+import event_effects
 import event_registration
+import event_schedule
 
 logger = get_logger(__name__)
 s3_client = boto3.client("s3")
@@ -149,6 +157,7 @@ def _present_event_definition(
     item = _retain_model_fields(item, EventDefinition)
     item["registrationEnabled"] = item.get("registrationEnabled") is True
     item["selfServiceAllowed"] = item.get("selfServiceAllowed") is True
+    item["participantScope"] = event_effects.scope_of(item)
     item["activities"] = [
         (
             _retain_model_fields(activity, ActivityDefinition)
@@ -165,6 +174,8 @@ def _present_occurrence(item: Optional[Dict[str, Any]]) -> Optional[Dict[str, An
     if item is None:
         return None
     item = _retain_model_fields(item, EventOccurrence)
+    # Occurrences created before start/end dates existed are one-day windows.
+    item["startDate"], item["endDate"] = event_schedule.occurrence_window(item)
     item["activityOverrides"] = [
         (
             _retain_model_fields(override, ActivityOverride)
@@ -204,18 +215,6 @@ def _optional_bool(body: Dict[str, Any], field_name: str) -> Optional[bool]:
         f"{field_name} must be true, false or null",
         {"field": field_name, "value": value},
     )
-
-
-def _bool_if_present(body: Dict[str, Any], field_name: str) -> Optional[bool]:
-    """Return an optional boolean; only omission, not null, means unset."""
-    if field_name not in body:
-        return None
-    value = body[field_name]
-    if not isinstance(value, bool):
-        raise ValidationError(
-            f"{field_name} must be true or false", {"field": field_name, "value": value}
-        )
-    return value
 
 
 def _required_bool(
@@ -269,7 +268,15 @@ def _event_etag(payload: Any) -> str:
     ).hexdigest()
 
 
-def _normalise_activity(activity: Dict[str, Any]) -> ActivityDefinition:
+def _normalise_activity(
+    activity: Dict[str, Any],
+    scope: str = "TOUR_RIDER",
+    index: int = 0,
+) -> ActivityDefinition:
+    if not isinstance(activity, dict):
+        raise ValidationError(
+            "activity must be an object", {"field": f"activities[{index}]"}
+        )
     validate_required_fields(activity, ["activityId", "name", "sequenceNo"])
     validate_activity_id(activity["activityId"])
     validate_allowed_type_codes(activity.get("allowedTypeCodes", []))
@@ -296,18 +303,24 @@ def _normalise_activity(activity: Dict[str, Any]) -> ActivityDefinition:
         restrictToAssignedUsers=bool(activity.get("restrictToAssignedUsers", True)),
         variantOptions=activity.get("variantOptions", []) or [],
         notes=activity.get("notes", "") or "",
-        selfServiceAllowed=_bool_if_present(activity, "selfServiceAllowed"),
+        selfServiceAllowed=_optional_bool(activity, "selfServiceAllowed"),
+        **event_effects.normalise_activity_extensions(activity, scope, index),
     )
 
 
-def _validate_activities(activities: Any) -> List[ActivityDefinition]:
+def _validate_activities(
+    activities: Any, scope: str = "TOUR_RIDER"
+) -> List[ActivityDefinition]:
     if not isinstance(activities, list) or not activities:
         raise ValidationError(
             "activities must be a non-empty list",
             {"field": "activities", "value": activities},
         )
 
-    normalized = [_normalise_activity(activity) for activity in activities]
+    normalized = [
+        _normalise_activity(activity, scope, index)
+        for index, activity in enumerate(activities)
+    ]
     activity_ids = [activity.activityId for activity in normalized]
     if len(activity_ids) != len(set(activity_ids)):
         raise ValidationError(
@@ -348,6 +361,11 @@ def _scan_records_for_occurrence(
 
 def _non_cancelled_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [record for record in records if not record.get("cancelledAt")]
+
+
+def occurrence_records(tour_id: str, occurrence_id: str) -> List[Dict[str, Any]]:
+    """Non-cancelled activity records of an occurrence."""
+    return _non_cancelled_records(_scan_records_for_occurrence(tour_id, occurrence_id))
 
 
 def _effective_allowed_type_codes(
@@ -500,6 +518,45 @@ def _check_event_scan_access(
     return None
 
 
+def _event_occurrences(tour_id: str, event_id: str) -> List[Dict[str, Any]]:
+    return [
+        _present_occurrence(item)
+        for item in query_tour_items(
+            "EventOccurrence",
+            tour_id,
+            key_condition_expression="eventId = :eventId",
+            expression_values={":eventId": event_id},
+        )
+    ]
+
+
+def _window_inside_event(
+    occurrence: Dict[str, Any], event_definition: Dict[str, Any]
+) -> bool:
+    start, end = event_schedule.occurrence_window(occurrence)
+    event_start = event_definition.get("startDate")
+    event_end = event_definition.get("endDate")
+    return (not event_start or start >= event_start) and (
+        not event_end or end <= event_end
+    )
+
+
+def _validate_notify_rule_ids(activities: List[Dict[str, Any]]) -> None:
+    """Every notifyOnRecordRuleId must name an existing notification rule."""
+    if not os.environ.get("NOTIFICATION_RULE_TABLE"):
+        return
+    for index, activity in enumerate(activities):
+        rule_id = activity.get("notifyOnRecordRuleId")
+        if rule_id and not get_item("NOTIFICATION_RULE_TABLE", {"ruleId": rule_id}):
+            raise ValidationError(
+                f"Notification rule {rule_id} does not exist",
+                {
+                    "field": f"activities[{index}].notifyOnRecordRuleId",
+                    "value": rule_id,
+                },
+            )
+
+
 def list_events(event: Dict[str, Any]) -> Dict[str, Any]:
     tour_id = (event.get("pathParameters") or {}).get("tourId")
     if not tour_id:
@@ -552,13 +609,18 @@ def create_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
                 "sequenceEnforced",
                 "defaultAllowedTypeCodes",
                 "activities",
+                "startDate",
+                "endDate",
             ],
         )
         validate_event_id(body["eventId"])
         validate_event_type(body["eventType"])
+        scope = event_effects.validate_scope(body.get("participantScope"))
+        start_date = event_schedule.optional_date(body, "startDate")
+        end_date = event_schedule.optional_date(body, "endDate")
         validate_allowed_type_codes(body.get("defaultAllowedTypeCodes"))
         _validate_allowed_type_codes_exist(body.get("defaultAllowedTypeCodes") or [])
-        activities = _validate_activities(body["activities"])
+        activities = _validate_activities(body["activities"], scope)
         notification_config = _validate_notification_config(
             body.get("notificationConfig")
         )
@@ -566,24 +628,28 @@ def create_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
             _validate_allowed_type_codes_exist(activity.allowedTypeCodes)
         registration_enabled = _required_bool(body, "registrationEnabled")
         self_service_allowed = _required_bool(body, "selfServiceAllowed")
+        item = EventDefinition(
+            eventId=body["eventId"],
+            eventName=body["eventName"],
+            eventType=EventType(body["eventType"]),
+            location=body["location"],
+            sequenceEnforced=bool(body["sequenceEnforced"]),
+            defaultAllowedTypeCodes=body.get("defaultAllowedTypeCodes") or [],
+            registrationEnabled=registration_enabled,
+            selfServiceAllowed=self_service_allowed,
+            notificationConfig=notification_config or None,
+            activities=activities,
+            participantScope=scope,
+            startDate=start_date,
+            endDate=end_date,
+            updatedBy=get_claim(event, "sub"),
+        ).to_dict()
+        event_effects.validate_definition_rules(item)
+        _validate_notify_rule_ids(item["activities"])
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
         )
-
-    item = EventDefinition(
-        eventId=body["eventId"],
-        eventName=body["eventName"],
-        eventType=EventType(body["eventType"]),
-        location=body["location"],
-        sequenceEnforced=bool(body["sequenceEnforced"]),
-        defaultAllowedTypeCodes=body.get("defaultAllowedTypeCodes") or [],
-        registrationEnabled=registration_enabled,
-        selfServiceAllowed=self_service_allowed,
-        notificationConfig=notification_config or None,
-        activities=activities,
-        updatedBy=get_claim(event, "sub"),
-    ).to_dict()
 
     try:
         put_tour_item(
@@ -627,7 +693,26 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
         return error_response("EVENT_NOT_FOUND", "Event not found.", status_code=404)
 
     updated = dict(existing)
+    scope = event_effects.scope_of(existing)
     try:
+        if "participantScope" in body:
+            new_scope = event_effects.validate_scope(body["participantScope"])
+            if new_scope != scope and _event_occurrences(tour_id, event_id):
+                return error_response(
+                    "SCOPE_LOCKED",
+                    "participantScope cannot change once the event has occurrences.",
+                    status_code=409,
+                )
+            scope = new_scope
+            updated["participantScope"] = scope
+        for field in ("startDate", "endDate"):
+            if field in body:
+                value = event_schedule.optional_date(body, field)
+                if value is None:
+                    raise ValidationError(
+                        f"{field} cannot be cleared", {"field": field}
+                    )
+                updated[field] = value
         if "eventType" in body:
             validate_event_type(body["eventType"])
             updated["eventType"] = body["eventType"]
@@ -638,10 +723,13 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
                 body.get("defaultAllowedTypeCodes") or []
             )
         if "activities" in body:
-            activities = _validate_activities(body["activities"])
+            activities = _validate_activities(body["activities"], scope)
             for activity in activities:
                 _validate_allowed_type_codes_exist(activity.allowedTypeCodes)
             updated["activities"] = [activity.to_dict() for activity in activities]
+        elif "participantScope" in body:
+            # Re-check the stored activities against the (possibly new) scope.
+            _validate_activities(updated.get("activities") or [], scope)
         if "notificationConfig" in body:
             updated["notificationConfig"] = (
                 _validate_notification_config(body.get("notificationConfig")) or None
@@ -652,10 +740,32 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
         for field in ("registrationEnabled", "selfServiceAllowed"):
             if field in body:
                 updated[field] = _required_bool(body, field)
+        event_effects.validate_definition_rules(updated)
+        if "activities" in body:
+            _validate_notify_rule_ids(updated["activities"])
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
         )
+
+    if "startDate" in body or "endDate" in body:
+        outside = [
+            occurrence.get("occurrenceId")
+            for occurrence in _event_occurrences(tour_id, event_id)
+            if occurrence.get("status")
+            not in {
+                EventOccurrenceStatus.COMPLETED.value,
+                EventOccurrenceStatus.CANCELLED.value,
+            }
+            and not _window_inside_event(occurrence, updated)
+        ]
+        if outside:
+            return error_response(
+                "OCCURRENCES_OUTSIDE_RANGE",
+                "Open occurrences would fall outside the new event dates.",
+                status_code=409,
+                details={"occurrenceIds": outside},
+            )
 
     updated["updatedAt"] = utc_now_iso()
     updated["updatedBy"] = get_claim(event, "sub")
@@ -692,15 +802,26 @@ def list_occurrences(event: Dict[str, Any]) -> Dict[str, Any]:
     items = [_present_occurrence(item) for item in items]
     date_filter = query_params.get("date")
     status_filter = query_params.get("status")
+    active_on = query_params.get("activeOn")
     try:
         if date_filter:
             validate_iso_date(date_filter, "date")
+        if active_on:
+            validate_iso_date(active_on, "activeOn")
         if status_filter:
             validate_event_occurrence_status(status_filter)
     except ValidationError as exc:
         return bad_request_response(exc.message, exc.details)
     if date_filter:
         items = [item for item in items if item.get("date") == date_filter]
+    if active_on:
+        items = [
+            item
+            for item in items
+            if event_schedule.is_within(
+                active_on, event_schedule.occurrence_window(item)
+            )
+        ]
     if status_filter:
         items = [item for item in items if item.get("status") == status_filter]
     return success_response(
@@ -744,8 +865,27 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
     if not event_definition:
         return error_response("EVENT_NOT_FOUND", "Event not found.", status_code=404)
     try:
-        validate_required_fields(body, ["date", "seq"])
-        validate_iso_date(body["date"], "date")
+        # startDate/endDate are required; legacy ``date`` means a one-day window.
+        if "startDate" not in body and body.get("date"):
+            body["startDate"] = body["date"]
+            body.setdefault("endDate", body["date"])
+        validate_required_fields(body, ["startDate", "endDate", "seq"])
+        start_date = event_schedule.optional_date(body, "startDate")
+        end_date = event_schedule.optional_date(body, "endDate")
+        event_schedule.validate_range(start_date, end_date)
+        if body.get("date") and body["date"] != start_date:
+            raise ValidationError(
+                "date, when sent, must equal startDate",
+                {"field": "date", "value": body["date"]},
+            )
+        event_schedule.validate_inside(
+            start_date,
+            end_date,
+            event_definition.get("startDate"),
+            event_definition.get("endDate"),
+            "Occurrence dates",
+            "event dates",
+        )
         seq = int(body["seq"])
         if seq <= 0:
             raise ValidationError(
@@ -759,13 +899,15 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             )
         return bad_request_response("seq must be a positive integer")
 
-    occurrence_id = f"{event_id}#{body['date']}#{seq}"
+    occurrence_id = f"{event_id}#{start_date}#{seq}"
     item = EventOccurrence(
         eventId=event_id,
-        dateSeq=f"{body['date']}#{seq}",
+        dateSeq=f"{start_date}#{seq}",
         occurrenceId=occurrence_id,
-        date=body["date"],
+        date=start_date,
         seq=seq,
+        startDate=start_date,
+        endDate=end_date,
         selfServiceAllowed=occurrence_self_service,
         linkedOccurrenceRef=body.get("linkedOccurrenceRef"),
         restrictToAssignedUsers=True,
@@ -829,6 +971,26 @@ def update_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             occurrence["selfServiceAllowed"] = self_service_value
     if "linkedOccurrenceRef" in body:
         occurrence["linkedOccurrenceRef"] = body.get("linkedOccurrenceRef")
+    if "endDate" in body:
+        event_definition = _get_event_definition(tour_id, event_id) or {}
+        try:
+            end_date = event_schedule.optional_date(body, "endDate")
+            if end_date is None:
+                raise ValidationError("endDate cannot be cleared", {"field": "endDate"})
+            event_schedule.validate_range(occurrence["startDate"], end_date)
+            event_schedule.validate_inside(
+                occurrence["startDate"],
+                end_date,
+                event_definition.get("startDate"),
+                event_definition.get("endDate"),
+                "Occurrence dates",
+                "event dates",
+            )
+        except ValidationError as exc:
+            return error_response(
+                "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
+            )
+        occurrence["endDate"] = end_date
     occurrence["updatedAt"] = utc_now_iso()
     occurrence["updatedBy"] = get_claim(event, "sub")
     put_tour_item(
@@ -847,6 +1009,18 @@ def get_activity_overrides(event: Dict[str, Any]) -> Dict[str, Any]:
     body = json.loads(response["body"])
     occurrence = body["data"]
     return success_response({"items": occurrence.get("activityOverrides", [])})
+
+
+OVERRIDE_FIELDS = (
+    "enabled",
+    "selfServiceAllowed",
+    "allowedTypeCodes",
+    "note",
+    "skipped",
+    "opensOn",
+    "closesOn",
+    "disabledInputOptions",
+)
 
 
 def update_activity_override(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -890,15 +1064,38 @@ def update_activity_override(event: Dict[str, Any]) -> Dict[str, Any]:
         _optional_bool(body, "selfServiceAllowed")
         if body.get("allowedTypeCodes") is not None:
             _validate_allowed_type_codes_exist(body.get("allowedTypeCodes") or [])
+        opens_on = event_schedule.optional_date(body, "opensOn")
+        closes_on = event_schedule.optional_date(body, "closesOn")
+        event_schedule.validate_range(opens_on, closes_on, "opensOn", "closesOn")
+        event_schedule.validate_inside(
+            opens_on,
+            closes_on,
+            occurrence["startDate"],
+            occurrence["endDate"],
+            "Activity window",
+            "occurrence dates",
+        )
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
         )
 
-    if not _get_activity(event_definition, activity_id):
+    activity_definition = _get_activity(event_definition, activity_id)
+    if not activity_definition:
         return error_response(
             "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
         )
+    if "disabledInputOptions" in body:
+        try:
+            body["disabledInputOptions"] = (
+                event_effects.validate_disabled_input_options(
+                    body.get("disabledInputOptions"), activity_definition
+                )
+            )
+        except ValidationError as exc:
+            return error_response(
+                "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
+            )
 
     overrides = occurrence.get("activityOverrides", []) or []
     matched = None
@@ -910,13 +1107,7 @@ def update_activity_override(event: Dict[str, Any]) -> Dict[str, Any]:
         matched = {"activityId": activity_id}
         overrides.append(matched)
 
-    for field in (
-        "enabled",
-        "selfServiceAllowed",
-        "allowedTypeCodes",
-        "note",
-        "skipped",
-    ):
+    for field in OVERRIDE_FIELDS:
         if field in body:
             if body[field] is None:
                 matched.pop(field, None)
@@ -925,12 +1116,7 @@ def update_activity_override(event: Dict[str, Any]) -> Dict[str, Any]:
     matched["updatedAt"] = utc_now_iso()
     matched["updatedBy"] = get_claim(event, "sub")
 
-    if (
-        matched.get("enabled") is None
-        and matched.get("selfServiceAllowed") is None
-        and matched.get("allowedTypeCodes") is None
-        and matched.get("skipped") is None
-    ):
+    if all(matched.get(field) is None for field in OVERRIDE_FIELDS if field != "note"):
         overrides = [
             override
             for override in overrides
@@ -975,6 +1161,15 @@ def _transition_occurrence_status(
             "Invalid occurrence status transition.",
             status_code=409,
         )
+    if next_status == EventOccurrenceStatus.ACTIVE.value:
+        window = event_schedule.occurrence_window(occurrence)
+        if not event_schedule.is_within(utc_today_iso(), window):
+            return error_response(
+                "OCCURRENCE_OUTSIDE_WINDOW",
+                f"This occurrence can only be started between {window[0]} and "
+                f"{window[1]} (UTC dates).",
+                status_code=409,
+            )
     now = utc_now_iso()
     occurrence["status"] = next_status
     occurrence[timestamp_field] = now
@@ -990,6 +1185,9 @@ def _transition_occurrence_status(
         occurrence,
         condition_expression="attribute_exists(eventId)",
     )
+    event_definition = _get_event_definition(tour_id, event_id) or {}
+    if event_effects.is_applicant_event(event_definition):
+        sync_registration_open(tour_id)
     if next_status == EventOccurrenceStatus.COMPLETED.value:
         return success_response(
             {
@@ -1000,6 +1198,50 @@ def _transition_occurrence_status(
             }
         )
     return success_response(occurrence)
+
+
+def sync_registration_open(tour_id: str) -> None:
+    """Set TourMaster.registrationOpen from the tour's ACTIVE APPLICANT occurrences."""
+    applicant_event_ids = {
+        item.get("eventId")
+        for item in scan_tour_items("Event", tour_id)
+        if event_effects.is_applicant_event(item)
+    }
+    active = sorted(
+        occurrence.get("eventId")
+        for occurrence in scan_tour_items("EventOccurrence", tour_id)
+        if occurrence.get("eventId") in applicant_event_ids
+        and occurrence.get("status") == EventOccurrenceStatus.ACTIVE.value
+    )
+    table = get_table("TOUR_MASTER_TABLE")
+    try:
+        if active:
+            table.update_item(
+                Key={"tourId": tour_id},
+                UpdateExpression=(
+                    "SET registrationOpen = :open, registrationEventId = :eventId, "
+                    "updatedAt = :now"
+                ),
+                ConditionExpression="attribute_exists(tourId)",
+                ExpressionAttributeValues={
+                    ":open": True,
+                    ":eventId": active[0],
+                    ":now": utc_now_iso(),
+                },
+            )
+        else:
+            table.update_item(
+                Key={"tourId": tour_id},
+                UpdateExpression=(
+                    "SET registrationOpen = :open, updatedAt = :now "
+                    "REMOVE registrationEventId"
+                ),
+                ConditionExpression="attribute_exists(tourId)",
+                ExpressionAttributeValues={":open": False, ":now": utc_now_iso()},
+            )
+    except ClientError as exc:
+        # The occurrence transition already succeeded; never fail it here.
+        logger.error("Failed to update registrationOpen for %s: %s", tour_id, exc)
 
 
 def start_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -1047,6 +1289,40 @@ def cancel_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def _applicant_participants(tour_id: str) -> List[Dict[str, Any]]:
+    """Applicants shaped like rider rows (``riderId`` holds the pre-registration ID)."""
+    participants = []
+    for applicant in applicant_service.all_applicants(tour_id):
+        participants.append(
+            {
+                "riderId": applicant.get("preRegistrationId"),
+                "participantId": applicant.get("preRegistrationId"),
+                "profileId": applicant.get("profileId"),
+                "status": applicant.get("status"),
+                "allocatedRiderId": applicant.get("riderId"),
+                "updatedAt": applicant.get("updatedAt"),
+                "createdAt": applicant.get("createdAt"),
+            }
+        )
+    return participants
+
+
+def _activity_participant_ids(
+    event_definition: Dict[str, Any],
+    activity: Dict[str, Any],
+    participants: List[Dict[str, Any]],
+) -> set:
+    """Participants expected to record the activity (status-eligible for APPLICANT)."""
+    if not event_effects.is_applicant_event(event_definition):
+        return {item.get("riderId") for item in participants if item.get("riderId")}
+    eligible = applicant_service.eligible_statuses(activity)
+    return {
+        item.get("riderId")
+        for item in participants
+        if item.get("riderId") and item.get("status") in eligible
+    }
+
+
 def _count_outstanding_mandatory(
     tour_id: str, event_id: str, occurrence: Dict[str, Any]
 ) -> int:
@@ -1059,7 +1335,10 @@ def _count_outstanding_mandatory(
     ]
     if not mandatory_activities:
         return 0
-    riders = scan_tour_items("TourRider", tour_id)
+    if event_effects.is_applicant_event(event_definition):
+        riders = _applicant_participants(tour_id)
+    else:
+        riders = scan_tour_items("TourRider", tour_id)
     records = _non_cancelled_records(
         _scan_records_for_occurrence(tour_id, occurrence["occurrenceId"])
     )
@@ -1067,12 +1346,9 @@ def _count_outstanding_mandatory(
         (record.get("riderId"), record.get("activityId")) for record in records
     }
     outstanding = 0
-    for rider in riders:
-        for activity in mandatory_activities:
-            if (
-                rider.get("riderId"),
-                activity.get("activityId"),
-            ) not in completed_pairs:
+    for activity in mandatory_activities:
+        for rider_id in _activity_participant_ids(event_definition, activity, riders):
+            if (rider_id, activity.get("activityId")) not in completed_pairs:
                 outstanding += 1
     return outstanding
 
@@ -1125,10 +1401,20 @@ def create_activity_record(event: Dict[str, Any]) -> Dict[str, Any]:
     body, err = parse_body(event)
     if err:
         return err
+    if not isinstance(body, dict):
+        return bad_request_response("Request body must be a JSON object")
+    # ``participantId`` is the scope-neutral name; ``riderId`` stays accepted.
+    participant_id = body.get("participantId") or body.get("riderId")
+    applicant_scope = event_scope(tour_id, event_id) == ParticipantScope.APPLICANT.value
     try:
-        validate_required_fields(body, ["activityId", "riderId", "method", "timestamp"])
+        validate_required_fields(body, ["activityId", "method", "timestamp"])
         validate_activity_id(body["activityId"])
-        validate_rider_id(body["riderId"])
+        if participant_id:
+            validate_rider_id(participant_id, "participantId")
+        elif not applicant_scope:
+            raise ValidationError(
+                "Missing required fields: riderId", {"field": "riderId"}
+            )
         validate_iso_datetime(body["timestamp"], "timestamp")
         if body["method"] == SELF_SERVICE_METHOD:
             raise ValidationError(
@@ -1146,10 +1432,135 @@ def create_activity_record(event: Dict[str, Any]) -> Dict[str, Any]:
         event_id=event_id,
         occurrence_id=occurrence_id,
         body=body,
-        rider_id=body["riderId"],
+        rider_id=participant_id,
         recorded_by=get_claim(event, "sub", "system"),
         self_service=False,
     )
+
+
+def event_scope(tour_id: Optional[str], event_id: Optional[str]) -> str:
+    """Participant scope of an event (TOUR_RIDER when unknown or missing)."""
+    if not tour_id or not event_id:
+        return ParticipantScope.TOUR_RIDER.value
+    try:
+        validate_tour_id(tour_id)
+        validate_event_id(event_id)
+        definition = _get_event_definition(tour_id, event_id)
+    except (ValidationError, ClientError):
+        return ParticipantScope.TOUR_RIDER.value
+    return event_effects.scope_of(definition or {})
+
+
+def event_scope_for_path(event: Dict[str, Any]) -> str:
+    params = event.get("pathParameters") or {}
+    return event_scope(params.get("tourId"), params.get("eventId"))
+
+
+def _activity_window_error(
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+    body: Dict[str, Any],
+    self_service: bool,
+) -> Optional[Dict[str, Any]]:
+    """Records must fall inside the activity window.
+
+    Rider self-service is checked against the server's UTC date. Staff records
+    are checked against the record ``timestamp`` so scans captured offline still
+    sync after midnight.
+    """
+    day = utc_today_iso() if self_service else str(body.get("timestamp") or "")[:10]
+    window = event_schedule.activity_window(occurrence, activity)
+    if event_schedule.is_within(day, window):
+        return None
+    return error_response(
+        "ACTIVITY_WINDOW_CLOSED",
+        f"This activity is open from {window[0]} to {window[1]} (UTC dates).",
+        status_code=409,
+        details={"opensOn": window[0], "closesOn": window[1]},
+    )
+
+
+def variant_error(
+    activity: Dict[str, Any],
+    body: Dict[str, Any],
+    outcome: str,
+    self_service: bool,
+) -> Optional[Dict[str, Any]]:
+    variant_options = activity.get("variantOptions") or []
+    variant_selected = body.get("variantSelected")
+    variant_required = not self_service or outcome == EventRecordOutcome.COMPLETED.value
+    if (
+        variant_options
+        and (variant_required or variant_selected is not None)
+        and variant_selected not in variant_options
+    ):
+        return error_response(
+            "VALIDATION_ERROR",
+            "variantSelected is required and must match variantOptions.",
+            status_code=400,
+        )
+    return None
+
+
+def record_rules_error(
+    event_definition: Dict[str, Any],
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+    records: List[Dict[str, Any]],
+    participant_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Duplicate, sequence and prerequisite rules shared by both participant scopes."""
+    activity_id = activity.get("activityId")
+    if event_effects.effect_of(activity) not in event_effects.REPEATABLE_EFFECTS:
+        for record in records:
+            if (
+                record.get("riderId") == participant_id
+                and record.get("activityId") == activity_id
+            ):
+                return error_response(
+                    "DUPLICATE_ACTIVITY_RECORD",
+                    "Activity already recorded for this rider.",
+                    status_code=409,
+                )
+
+    sequence_enforced = bool(event_definition.get("sequenceEnforced"))
+    completed_activity_ids = {
+        record.get("activityId")
+        for record in records
+        if record.get("riderId") == participant_id
+        and record.get("outcome")
+        in {EventRecordOutcome.COMPLETED.value, EventRecordOutcome.OPTED_OUT.value}
+    }
+    prerequisites = set(activity.get("prerequisiteActivityIds") or [])
+    if sequence_enforced:
+        current_sequence = activity.get("sequenceNo")
+        for candidate in event_definition.get("activities") or []:
+            candidate_sequence = candidate.get("sequenceNo")
+            candidate_id = candidate.get("activityId")
+            if (
+                candidate_id == activity_id
+                or candidate_sequence is None
+                or current_sequence is None
+            ):
+                continue
+            if candidate_sequence >= current_sequence:
+                continue
+            if not _effective_activity_enabled(occurrence, candidate):
+                continue
+            prerequisites.add(candidate_id)
+    if sequence_enforced or prerequisites:
+        missing = [
+            prerequisite_id
+            for prerequisite_id in prerequisites
+            if prerequisite_id not in completed_activity_ids
+        ]
+        if missing:
+            return error_response(
+                "PREREQUISITE_NOT_MET",
+                "Prerequisite activity not yet completed.",
+                status_code=409,
+            )
+    return None
 
 
 def record_activity(
@@ -1158,11 +1569,17 @@ def record_activity(
     event_id: str,
     occurrence_id: str,
     body: Dict[str, Any],
-    rider_id: str,
+    rider_id: Optional[str],
     recorded_by: str,
     self_service: bool,
+    caller_profile_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Shared activity record logic used by staff records and rider self-records.
+
+    APPLICANT-scope events continue in ``applicant_events`` (participants are
+    applicants keyed by pre-registration ID); ``rider_id`` then holds the staff
+    supplied participant ID (or None for rider self-service, where the caller's
+    ``caller_profile_id`` identifies the applicant).
 
     ``self_service=True`` (rider self-record) differs from staff recording only in:
     the calculated self-service permission is checked instead of staff assignment
@@ -1193,13 +1610,57 @@ def record_activity(
             "OCCURRENCE_NOT_ACTIVE", "Occurrence is not active.", status_code=409
         )
 
+    window_error = _activity_window_error(occurrence, activity, body, self_service)
+    if window_error:
+        return window_error
+
     if self_service:
+        if is_staff_only_effect(activity):
+            return error_response(
+                "STAFF_ONLY_ACTIVITY",
+                "Only organizers can record this activity.",
+                status_code=403,
+            )
         if not _activity_self_service(event_definition, occurrence, activity):
             return error_response(
                 "SELF_SERVICE_NOT_ALLOWED",
                 "Self-service is not allowed for this activity.",
                 status_code=403,
             )
+
+    if event_effects.is_applicant_event(event_definition):
+        if self_service and (
+            not _effective_activity_enabled(occurrence, activity)
+            or _is_activity_skipped_by_organizer(occurrence, activity.get("activityId"))
+        ):
+            return error_response(
+                "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
+            )
+        import applicant_events  # pylint: disable=import-outside-toplevel
+
+        return applicant_events.record_applicant_activity(
+            event,
+            tour_id=tour_id,
+            event_definition=event_definition,
+            occurrence=occurrence,
+            activity=activity,
+            body=body,
+            participant_id=rider_id,
+            recorded_by=recorded_by,
+            self_service=self_service,
+            caller_profile_id=caller_profile_id,
+        )
+
+    try:
+        inputs = event_effects.validate_inputs(
+            activity,
+            _find_override(occurrence, activity.get("activityId")),
+            body.get("inputs"),
+        )
+    except event_effects.InputError as exc:
+        return error_response(
+            exc.code, exc.message, status_code=422, details=exc.details
+        )
 
     rider = get_tour_item("TourRider", tour_id, {"riderId": rider_id})
     if not rider:
@@ -1281,74 +1742,20 @@ def record_activity(
                 status_code=400,
             )
 
-    variant_options = activity.get("variantOptions") or []
+    variant_err = variant_error(activity, body, outcome, self_service)
+    if variant_err:
+        return variant_err
     variant_selected = body.get("variantSelected")
-    variant_required = not self_service or outcome == EventRecordOutcome.COMPLETED.value
-    if (
-        variant_options
-        and (variant_required or variant_selected is not None)
-        and variant_selected not in variant_options
-    ):
-        return error_response(
-            "VALIDATION_ERROR",
-            "variantSelected is required and must match variantOptions.",
-            status_code=400,
-        )
 
-    records = _non_cancelled_records(
-        _scan_records_for_occurrence(tour_id, occurrence_id)
-    )
+    records = occurrence_records(tour_id, occurrence_id)
     completion_before = _rider_event_completion_reached(
         rider_id, event_definition, occurrence, records
     )
-    for record in records:
-        if (
-            record.get("riderId") == rider_id
-            and record.get("activityId") == body["activityId"]
-        ):
-            return error_response(
-                "DUPLICATE_ACTIVITY_RECORD",
-                "Activity already recorded for this rider.",
-                status_code=409,
-            )
-
-    sequence_enforced = bool(event_definition.get("sequenceEnforced"))
-    completed_activity_ids = {
-        record.get("activityId")
-        for record in records
-        if record.get("riderId") == rider_id
-        and record.get("outcome")
-        in {EventRecordOutcome.COMPLETED.value, EventRecordOutcome.OPTED_OUT.value}
-    }
-    prerequisites = set(activity.get("prerequisiteActivityIds") or [])
-    if sequence_enforced:
-        current_sequence = activity.get("sequenceNo")
-        for candidate in event_definition.get("activities") or []:
-            candidate_sequence = candidate.get("sequenceNo")
-            candidate_id = candidate.get("activityId")
-            if (
-                candidate_id == body["activityId"]
-                or candidate_sequence is None
-                or current_sequence is None
-            ):
-                continue
-            if candidate_sequence >= current_sequence:
-                continue
-            if not _effective_activity_enabled(occurrence, candidate):
-                continue
-            prerequisites.add(candidate_id)
-    if sequence_enforced or prerequisites:
-        missing = [
-            activity_id
-            for activity_id in prerequisites
-            if activity_id not in completed_activity_ids
-        ]
-        if missing:
-            return error_response(
-                "PREREQUISITE_NOT_MET",
-                "Prerequisite activity not yet completed.",
-                status_code=409,
-            )
+    rule_error = record_rules_error(
+        event_definition, occurrence, activity, records, rider_id
+    )
+    if rule_error:
+        return rule_error
 
     record_id = f"{rider_id}#{body['activityId']}#{body['timestamp']}"
     bag_label = None
@@ -1378,6 +1785,8 @@ def record_activity(
         syncedAt=utc_now_iso(),
         isFlagged=flagged,
         flagReason=flag_reason,
+        participantType=ParticipantScope.TOUR_RIDER.value,
+        inputs=inputs or None,
     ).to_dict()
 
     try:
@@ -1425,6 +1834,22 @@ def record_activity(
             audience_override=[f"TOUR#{tour_id}#RIDER#{rider_id}"],
             actor=recorded_by,
         )
+    if activity.get("notifyOnRecordRuleId"):
+        notify(
+            rule_id=activity["notifyOnRecordRuleId"],
+            tour_id=tour_id,
+            context={
+                "tourId": tour_id,
+                "eventId": event_id,
+                "eventName": event_definition.get("eventName"),
+                "activityId": body["activityId"],
+                "activityName": activity.get("name"),
+                "riderId": rider_id,
+                "profileId": rider.get("profileId"),
+            },
+            audience_override=[f"TOUR#{tour_id}#RIDER#{rider_id}"],
+            actor=recorded_by,
+        )
     return success_response(item, status_code=201)
 
 
@@ -1448,7 +1873,31 @@ def cancel_record(
         record,
         condition_expression="attribute_exists(occurrenceId)",
     )
+    if record.get("participantType") == ParticipantScope.APPLICANT.value and record.get(
+        "inputs"
+    ):
+        applicant_service.clear_cancelled_inputs(tour_id, record)
     return success_response(record)
+
+
+def effect_record_cancel_error(
+    tour_id: str, event_id: str, record: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """Records whose activity changed the participant cannot be cancelled."""
+    event_definition = _get_event_definition(tour_id, event_id) or {}
+    activity = _get_activity(event_definition, record.get("activityId")) or {}
+    if (
+        event_effects.effect_of(activity) in event_effects.NON_CANCELLABLE_EFFECTS
+        or record.get("statusAfter")
+        or record.get("allocatedRiderId")
+    ):
+        return error_response(
+            "EFFECT_RECORD_NOT_CANCELLABLE",
+            "This record changed the participant's status and cannot be cancelled; "
+            "record a new decision instead.",
+            status_code=409,
+        )
+    return None
 
 
 def cancel_activity_record(event: Dict[str, Any]) -> Dict[str, Any]:
@@ -1472,6 +1921,9 @@ def cancel_activity_record(event: Dict[str, Any]) -> Dict[str, Any]:
         return error_response(
             "RECORD_ALREADY_CANCELLED", "Record is already cancelled.", status_code=409
         )
+    effect_error = effect_record_cancel_error(tour_id, event_id, record)
+    if effect_error:
+        return effect_error
     body, err = parse_body(event)
     if err:
         return err
@@ -1506,9 +1958,17 @@ def _load_event_dashboard_context(
         )
     event_definition = _get_event_definition(tour_id, event_id) or {}
 
-    tour_riders = scan_tour_items("TourRider", tour_id)
     registrations: List[Dict[str, Any]] = []
-    if event_definition.get("registrationEnabled") is True:
+    if event_effects.is_applicant_event(event_definition):
+        riders = _applicant_participants(tour_id)
+        registered_ids = {
+            item["riderId"]
+            for item in riders
+            if item.get("riderId")
+            and item.get("status") != ApplicantStatus.WITHDRAWN.value
+        }
+    elif event_definition.get("registrationEnabled") is True:
+        tour_riders = scan_tour_items("TourRider", tour_id)
         registrations = event_registration.list_registrations(tour_id, occurrence_id)
         registered_ids = {
             item.get("riderId") for item in registrations if item.get("riderId")
@@ -1517,6 +1977,7 @@ def _load_event_dashboard_context(
             rider for rider in tour_riders if rider.get("riderId") in registered_ids
         ]
     else:
+        tour_riders = scan_tour_items("TourRider", tour_id)
         registered_ids = {
             rider.get("riderId")
             for rider in tour_riders
@@ -1543,9 +2004,14 @@ def _build_event_dashboard_summary(context: Dict[str, Any]) -> Dict[str, Any]:
     event_definition = context["eventDefinition"]
     occurrence = context["occurrence"]
     records = context["records"]
-    rider_ids = {
-        rider.get("riderId") for rider in context["riders"] if rider.get("riderId")
-    }
+    applicant_event = event_effects.is_applicant_event(event_definition)
+    rider_ids = (
+        set(context["registeredIds"])
+        if applicant_event
+        else {
+            rider.get("riderId") for rider in context["riders"] if rider.get("riderId")
+        }
+    )
     activities = [
         activity
         for activity in event_definition.get("activities", []) or []
@@ -1559,11 +2025,14 @@ def _build_event_dashboard_summary(context: Dict[str, Any]) -> Dict[str, Any]:
         activity_records = [
             record for record in records if record.get("activityId") == activity_id
         ]
+        expected_ids = _activity_participant_ids(
+            event_definition, activity, context["riders"]
+        )
         recorded_riders = {
             record.get("riderId") for record in activity_records
-        } & rider_ids
+        } & expected_ids
         if activity.get("mandatory"):
-            outstanding += len(rider_ids) - len(recorded_riders)
+            outstanding += len(expected_ids) - len(recorded_riders)
         activity_summaries.append(
             {
                 "activityId": activity_id,
@@ -1582,10 +2051,21 @@ def _build_event_dashboard_summary(context: Dict[str, Any]) -> Dict[str, Any]:
                     ]
                 ),
                 "flagged": len([r for r in activity_records if r.get("isFlagged")]),
-                "pending": len(rider_ids) - len(recorded_riders),
+                "pending": len(expected_ids) - len(recorded_riders),
             }
         )
+    summary_extra: Dict[str, Any] = {}
+    if applicant_event:
+        status_counts: Dict[str, int] = {}
+        for participant in context["riders"]:
+            status = participant.get("status") or ""
+            status_counts[status] = status_counts.get(status, 0) + 1
+        summary_extra = {
+            "participantScope": ParticipantScope.APPLICANT.value,
+            "statusCounts": status_counts,
+        }
     return {
+        **summary_extra,
         "totalRiders": len(rider_ids),
         "registrationEnabled": event_definition.get("registrationEnabled") is True,
         "registeredCount": len(context["registeredIds"]),
@@ -1675,6 +2155,7 @@ def get_event_dashboard(event: Dict[str, Any]) -> Dict[str, Any]:
         riders.append(
             {
                 "riderId": rider_id,
+                "participantId": rider_id,
                 "profileId": rider.get("profileId"),
                 "status": rider.get("status"),
                 "name": profile.get("name"),
@@ -1695,6 +2176,10 @@ def get_event_dashboard(event: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
+    if event_effects.is_applicant_event(event_definition):
+        for row, participant in zip(riders, context["riders"]):
+            row["allocatedRiderId"] = participant.get("allocatedRiderId")
+            row["statusLabel"] = applicant_service.status_label(row.get("status"))
     payload = {
         "event": event_definition,
         "occurrence": context["occurrence"],
@@ -1734,7 +2219,7 @@ def get_rider_progress(event: Dict[str, Any]) -> Dict[str, Any]:
     except ValidationError as exc:
         return bad_request_response(exc.message, exc.details)
     # Rider API: a rider may only read their own progress (403 NOT_OWN_DATA)
-    deny = require_own_rider_data(event, tour_id, rider_id)
+    deny = require_own_participant_data(event, tour_id, rider_id)
     if deny:
         return deny
     items = query_tour_items(
@@ -1851,6 +2336,12 @@ def get_reconciliation(event: Dict[str, Any]) -> Dict[str, Any]:
         return error_response(
             "OCCURRENCE_NOT_FOUND", "Occurrence not found.", status_code=404
         )
+    if event_effects.is_applicant_event(_get_event_definition(tour_id, event_id) or {}):
+        return error_response(
+            "NOT_APPLICABLE",
+            "Reconciliation does not apply to registration events.",
+            status_code=400,
+        )
     linked_occurrence_ref = occurrence.get("linkedOccurrenceRef")
     if not linked_occurrence_ref:
         return error_response(
@@ -1882,6 +2373,17 @@ def get_reconciliation(event: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def _applicant_activity_eligible(
+    activity: Dict[str, Any], participant_status: Optional[str]
+) -> bool:
+    """Whether the caller may record the activity given their applicant status."""
+    if event_effects.effect_of(activity) == ActivityEffect.CREATE_PARTICIPANT.value:
+        return participant_status is None
+    return bool(participant_status) and participant_status in (
+        applicant_service.eligible_statuses(activity)
+    )
+
+
 def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
     params = event.get("pathParameters") or {}
     tour_id = params.get("tourId")
@@ -1893,15 +2395,27 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
         return bad_request_response(exc.message, exc.details)
 
     caller = None
-    if is_rider_caller(event):
+    rider_caller = is_rider_caller(event)
+    applicant_only = False
+    caller_applicant = None
+    if rider_caller:
         caller, caller_error = resolve_caller_tour_rider(event, tour_id)
+        # A rider who is not (yet) a tour rider sees only registration events.
+        profile_id, caller_applicant, applicant_error = resolve_caller_applicant(
+            event, tour_id
+        )
         if caller_error:
-            return caller_error
+            if applicant_error:
+                return caller_error
+            applicant_only = True
+        del profile_id
 
     today = utc_today_iso()
     events = [
         _present_event_definition(item) for item in scan_tour_items("Event", tour_id)
     ]
+    if applicant_only:
+        events = [item for item in events if event_effects.is_applicant_event(item)]
     events_by_id = {item.get("eventId"): item for item in events}
     occurrences = [
         _present_occurrence(item)
@@ -1912,7 +2426,8 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
         for occurrence in occurrences
         if occurrence.get("status")
         in {EventOccurrenceStatus.ACTIVE.value, EventOccurrenceStatus.PLANNED.value}
-        and occurrence.get("date", "") >= today
+        and occurrence.get("endDate", "") >= today
+        and occurrence.get("eventId") in events_by_id
     ]
     caller_registrations = {}
     if caller:
@@ -1924,22 +2439,48 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
         }
     for occurrence in filtered_occurrences:
         event_definition = events_by_id.get(occurrence.get("eventId")) or {}
-        occurrence["activitySelfService"] = [
-            {
+        applicant_event = event_effects.is_applicant_event(event_definition)
+        participant_status = (caller_applicant or {}).get("status")
+        activity_states = []
+        for activity in event_definition.get("activities", []) or []:
+            window = event_schedule.activity_window(occurrence, activity)
+            state = {
                 "activityId": activity.get("activityId"),
                 "selfServiceAllowed": _activity_self_service(
                     event_definition, occurrence, activity
                 ),
+                "opensOn": window[0],
+                "closesOn": window[1],
+                "windowOpen": event_schedule.is_within(today, window),
             }
-            for activity in event_definition.get("activities", []) or []
-        ]
-        if caller:
+            if activity.get("inputFields"):
+                state["enabledInputOptions"] = event_effects.enabled_input_options(
+                    activity, _find_override(occurrence, activity.get("activityId"))
+                )
+            if applicant_event and rider_caller:
+                state["eligible"] = _applicant_activity_eligible(
+                    activity, participant_status
+                )
+            activity_states.append(state)
+        occurrence["activitySelfService"] = activity_states
+        if applicant_event and rider_caller:
+            occurrence["participant"] = (
+                {
+                    "preRegistrationId": caller_applicant.get("preRegistrationId"),
+                    "status": participant_status,
+                    "statusLabel": applicant_service.status_label(participant_status),
+                    "riderId": caller_applicant.get("riderId"),
+                }
+                if caller_applicant
+                else None
+            )
+        if caller and not applicant_event:
             occurrence["registered"] = event_registration.is_registered(
                 event_definition,
                 caller["tourRider"],
                 caller_registrations.get(occurrence.get("occurrenceId")),
             )
-    tour_riders = scan_tour_items("TourRider", tour_id)
+    tour_riders = [] if applicant_only else scan_tour_items("TourRider", tour_id)
     if caller:
         tour_riders = [
             rider for rider in tour_riders if rider.get("riderId") == caller["riderId"]
@@ -1952,11 +2493,15 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
         }
         for rider in tour_riders
     ]
-    hotel_stays_today = query_tour_items(
-        "RoomAllocation",
-        tour_id,
-        key_condition_expression="stayDate = :stayDate",
-        expression_values={":stayDate": today},
+    hotel_stays_today = (
+        []
+        if applicant_only
+        else query_tour_items(
+            "RoomAllocation",
+            tour_id,
+            key_condition_expression="stayDate = :stayDate",
+            expression_values={":stayDate": today},
+        )
     )
     if caller:
         hotel_stays_today = [
