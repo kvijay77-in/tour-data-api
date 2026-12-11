@@ -3,6 +3,9 @@ Archive tour Lambda function
 
 Archives a completed tour by optionally exporting data to S3
 and deleting tour-specific DynamoDB tables.
+
+Tables are processed one at a time. A failed export stops the run before that
+table is deleted, and running archive again continues with what is left.
 """
 
 import sys
@@ -12,10 +15,15 @@ import os
 import time
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from logger import get_logger, log_event
-from response import success_response, bad_request_response, not_found_response
+from response import (
+    success_response,
+    error_response,
+    bad_request_response,
+    not_found_response,
+)
 from handler_utils import api_handler
 from dynamodb_utils import get_item, put_item, get_tour_table_name
 from validation import validate_tour_id, ValidationError
@@ -29,46 +37,58 @@ logger = get_logger(__name__)
 dynamodb_client = boto3.client("dynamodb")
 s3_client = boto3.client("s3")
 
+# Appended to the description so an archived record still shows it was cancelled.
+CANCELLED_TOUR_MARKER = "CANCELLED TOUR"
+
+
+def _is_deleted_or_deleting(table_name):
+    """Return True if the table does not exist or is already being deleted"""
+    try:
+        response = dynamodb_client.describe_table(TableName=table_name)
+    except ClientError as e:
+        if e.response["Error"]["Code"] == "ResourceNotFoundException":
+            return True
+        raise
+    return response["Table"]["TableStatus"] == "DELETING"
+
 
 def _export_table_to_s3(table_name, tour_id, table_type):
-    """Export table data to S3 as JSON (simple scan-based export)"""
+    """
+    Export table data to S3 as JSON (simple scan-based export)
+
+    Returns the S3 key, or None if the table is empty. Raises if the export fails.
+    """
     bucket = os.environ.get("PHOTOS_BUCKET")
     if not bucket:
-        logger.warning("PHOTOS_BUCKET not set, skipping S3 export")
+        raise ValueError("Environment variable PHOTOS_BUCKET not set")
+
+    # Scan all items from the table
+    paginator = dynamodb_client.get_paginator("scan")
+    items = []
+    for page in paginator.paginate(TableName=table_name):
+        items.extend(page.get("Items", []))
+
+    if not items:
+        logger.info("No items to export from %s", table_name)
         return None
 
-    try:
-        # Scan all items from the table
-        paginator = dynamodb_client.get_paginator("scan")
-        items = []
-        for page in paginator.paginate(TableName=table_name):
-            items.extend(page.get("Items", []))
+    # Write to S3
+    key = f"archives/{tour_id}/{table_type}.json"
+    s3_client.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=json.dumps(items, default=str),
+        ContentType="application/json",
+    )
 
-        if not items:
-            logger.info("No items to export from %s", table_name)
-            return None
-
-        # Write to S3
-        key = f"archives/{tour_id}/{table_type}.json"
-        s3_client.put_object(
-            Bucket=bucket,
-            Key=key,
-            Body=json.dumps(items, default=str),
-            ContentType="application/json",
-        )
-
-        logger.info(
-            "Exported %s items from %s to s3://%s/%s",
-            len(items),
-            table_name,
-            bucket,
-            key,
-        )
-        return key
-
-    except ClientError as e:
-        logger.error("Error exporting %s to S3: %s", table_name, e)
-        return None
+    logger.info(
+        "Exported %s items from %s to s3://%s/%s",
+        len(items),
+        table_name,
+        bucket,
+        key,
+    )
+    return key
 
 
 def _delete_table(table_name):
@@ -117,10 +137,13 @@ def lambda_handler(event, context):
         deleteTables: Whether to delete tour-specific tables (default: true)
 
     Steps:
-        1. Verify tour exists and status is COMPLETED or ACTIVE
-        2. Optionally export tour-specific table data to S3
-        3. Optionally delete tour-specific DynamoDB tables
-        4. Update Tour status to ARCHIVED
+        1. Verify tour exists and status is ACTIVE, COMPLETED or CANCELLED
+        2. For each tour-specific table, optionally export its data to S3 and
+           record the export key on the tour
+        3. Optionally delete that table. A failed export stops here with
+           ARCHIVE_EXPORT_FAILED and leaves the tour status unchanged
+        4. Update Tour status to ARCHIVED (a CANCELLED tour also gets
+           "CANCELLED TOUR" appended to its description)
     """
     log_event(logger, event)
 
@@ -151,14 +174,19 @@ def lambda_handler(event, context):
     if not tour:
         return not_found_response("Tour", tour_id)
 
-    # Validate tour status (allow archiving from COMPLETED or ACTIVE)
+    # Validate tour status (allow archiving from ACTIVE, COMPLETED or CANCELLED)
     current_status = tour.get("status")
     if current_status == TourStatus.ARCHIVED.value:
         return bad_request_response(f"Tour '{tour_id}' is already archived")
 
-    if current_status not in [TourStatus.ACTIVE.value, TourStatus.COMPLETED.value]:
+    if current_status not in [
+        TourStatus.ACTIVE.value,
+        TourStatus.COMPLETED.value,
+        TourStatus.CANCELLED.value,
+    ]:
         return bad_request_response(
-            f"Tour '{tour_id}' must be in ACTIVE or COMPLETED status to archive. "
+            f"Tour '{tour_id}' must be in ACTIVE, COMPLETED or CANCELLED status "
+            "to archive. "
             f"Current status: {current_status}"
         )
 
@@ -169,25 +197,53 @@ def lambda_handler(event, context):
         delete_tables,
     )
 
-    # Export to S3 if requested
-    exported_keys = {}
-    if export_to_s3:
-        for table_type in TOUR_TABLE_TYPES:
-            table_name = get_tour_table_name(table_type, tour_id)
-            key = _export_table_to_s3(table_name, tour_id, table_type)
-            if key:
-                exported_keys[table_type] = key
-
-    # Delete tour-specific tables if requested
+    # Keys recorded by an earlier, stopped run are kept
+    export_keys = dict(tour.get("archiveExportKeys") or {})
     deleted_tables = []
-    if delete_tables:
-        for table_type in TOUR_TABLE_TYPES:
-            table_name = get_tour_table_name(table_type, tour_id)
+
+    for table_type in TOUR_TABLE_TYPES:
+        table_name = get_tour_table_name(table_type, tour_id)
+
+        if export_to_s3:
+            try:
+                key = (
+                    None
+                    if _is_deleted_or_deleting(table_name)
+                    else _export_table_to_s3(table_name, tour_id, table_type)
+                )
+            except (BotoCoreError, ClientError, ValueError) as e:
+                logger.error(
+                    "Archive of tour %s stopped, export of %s failed: %s",
+                    tour_id,
+                    table_name,
+                    e,
+                )
+                return error_response(
+                    error_code="ARCHIVE_EXPORT_FAILED",
+                    message=(
+                        f"Export of the {table_type} table failed, so archiving "
+                        "stopped without deleting it. Fix the issue and run "
+                        "archive again to continue."
+                    ),
+                    status_code=500,
+                    details={
+                        "failedTable": table_type,
+                        "deletedTables": len(deleted_tables),
+                    },
+                )
+
+            if key:
+                export_keys[table_type] = key
+                # Saved before the delete so a later run still knows the export
+                tour["archiveExportKeys"] = export_keys
+                put_item("TOUR_MASTER_TABLE", tour)
+
+        if delete_tables:
             _delete_table(table_name)
             deleted_tables.append(table_name)
 
-        if deleted_tables:
-            _wait_for_table_deletion(deleted_tables)
+    if deleted_tables:
+        _wait_for_table_deletion(deleted_tables)
 
     # Update tour status to ARCHIVED
     now = utc_now_iso()
@@ -195,8 +251,14 @@ def lambda_handler(event, context):
     tour["archivedAt"] = now
     tour["updatedAt"] = now
 
-    if exported_keys:
-        tour["archiveExportKeys"] = exported_keys
+    if current_status == TourStatus.CANCELLED.value:
+        description = tour.get("description") or ""
+        if CANCELLED_TOUR_MARKER not in description:
+            tour["description"] = (
+                f"{description} - {CANCELLED_TOUR_MARKER}"
+                if description
+                else CANCELLED_TOUR_MARKER
+            )
 
     put_item("TOUR_MASTER_TABLE", tour)
 
@@ -205,7 +267,7 @@ def lambda_handler(event, context):
     return success_response(
         {
             "tour": tour,
-            "exportedTables": list(exported_keys.keys()) if exported_keys else [],
+            "exportedTables": [t for t in TOUR_TABLE_TYPES if t in export_keys],
             "deletedTables": len(deleted_tables),
         }
     )

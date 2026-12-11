@@ -370,7 +370,7 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--stack-name", required=True)
-    parser.add_argument("--tour-id", required=True, help="Provisioned PLANNING tour")
+    parser.add_argument("--tour-id", required=True, help="Provisioned OPEN tour")
     parser.add_argument("--region", default=os.environ.get("AWS_REGION"))
     parser.add_argument(
         "--allow-other-open",

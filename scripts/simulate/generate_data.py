@@ -3466,10 +3466,8 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
     rng = random.Random(seed)
 
     tour = fetch_tour(dynamodb, stack_name, tour_id)
-    if not tour or tour.get("status") != "PLANNING" or not tour.get("provisionedAt"):
-        logger.error(
-            "Tour '%s' must exist, be provisioned and in PLANNING status", tour_id
-        )
+    if not tour or tour.get("status") != "OPEN" or not tour.get("provisionedAt"):
+        logger.error("Tour '%s' must exist, be provisioned and in OPEN status", tour_id)
         sys.exit(1)
 
     clean = (

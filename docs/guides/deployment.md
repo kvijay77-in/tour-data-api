@@ -46,6 +46,7 @@ The workflow and the Makefile share the same commands, so what runs in CI can be
 | Install dependencies | `make install-dev` |
 | Linters | `make lint`, `make format-check` |
 | Unit tests | `make test-ci` |
+| Coverage summary (job summary) | `python -m coverage report` |
 | Install SAM CLI (latest version) | `make install-sam` |
 | Validate / build | `make validate`, `make build` |
 | Build, deploy and seed | `make deploy-env ENV=<dev\|prod>` |

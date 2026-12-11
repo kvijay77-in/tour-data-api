@@ -2,13 +2,13 @@
 # Tour Registration Scenario (APPLICANT-scope event)
 # =============================================================================
 # Creates a tour registration event (participantScope APPLICANT) on a
-# provisioned PLANNING tour, and applicants from existing rider profiles spread
+# provisioned OPEN tour, and applicants from existing rider profiles spread
 # across every registration status, with decision, fee, roommate and add-on
 # records and Rider IDs for the REGISTERED subset.
 #
 # Prerequisites:
 #   - the tour exists in TourMaster, is provisioned (TourApplicant table exists)
-#     and is in PLANNING status
+#     and is in OPEN status
 #   - enough RiderProfile items that are not yet in the tour (sum of status_mix)
 #
 # Usage:
@@ -24,7 +24,7 @@ scenario:
   type: tour_registration_generation
   mode: create
   name: "Tour Registration Simulation"
-  description: "Applicants in every registration status for a PLANNING tour"
+  description: "Applicants in every registration status for an OPEN tour"
 
 aws:
   stack_name: dev

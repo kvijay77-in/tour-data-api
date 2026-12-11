@@ -21,7 +21,7 @@ Runs the whole registration workflow through the real HTTP APIs:
 
 ### Prerequisites
 
-- A provisioned tour in `PLANNING` status (pass it with `--tour-id`).
+- A provisioned tour in `OPEN` status (pass it with `--tour-id`).
 - `scripts/seed_app_config.py` and `scripts/seed_notification_rules.py` have run.
 - One ADMINISTRATOR user in the management pool and two rider users whose
   logins are linked to rider profiles. The riders must not yet be applicants

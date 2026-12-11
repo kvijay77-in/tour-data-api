@@ -44,7 +44,7 @@ Use the [test organization](#test-organization) table to choose the file that co
 
 ## Coverage
 
-The GitHub Actions workflow runs the test suite with coverage reporting. To generate a local HTML coverage report:
+The GitHub Actions workflows run the test suite with coverage reporting and show the result in the job summary. To generate a local HTML coverage report:
 
 ```bash
 pytest tests/ --cov=src --cov-report=html --cov-report=term
@@ -55,6 +55,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | Test file | Coverage |
 |---|---|
 | `test_lambda_functions.py` | Tour APIs, provisioning, and shared DynamoDB utilities |
+| `test_tour_archive.py` | Stopping and resuming a tour archive when an export fails |
 | `test_validation.py` | Shared validation helpers |
 | `test_rbac.py` | Permission resolution and handler authorization |
 | `test_checkin_enhancements.py` | Check-in rules, Rider self-service, ownership, and cancellation safety |

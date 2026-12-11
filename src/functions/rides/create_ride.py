@@ -172,10 +172,14 @@ def lambda_handler(event, context):
         return not_found_response("Tour", tour_id)
 
     tour_status = tour.get("status")
-    if tour_status not in [TourStatus.PLANNING.value, TourStatus.ACTIVE.value]:
+    if tour_status not in [
+        TourStatus.PLANNING.value,
+        TourStatus.OPEN.value,
+        TourStatus.ACTIVE.value,
+    ]:
         return bad_request_response(
             f"Cannot create rides for tour in {tour_status} status. "
-            "Tour must be in PLANNING or ACTIVE status."
+            "Tour must be in PLANNING, OPEN or ACTIVE status."
         )
 
     ride_id = body["rideId"]

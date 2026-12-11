@@ -162,6 +162,8 @@ make test-coverage
 # Open htmlcov/index.html in your browser to view the report
 ```
 
+In GitHub Actions, the **CI Checks** (pull requests to `develop` or `main`, and pushes to `develop`) and **CI/CD Pipeline** workflows show the total coverage and a per-file table in the job summary. Coverage is not uploaded to an external service.
+
 ### Run Specific Tests
 
 ```bash

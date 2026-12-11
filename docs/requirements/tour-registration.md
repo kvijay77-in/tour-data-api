@@ -1,5 +1,5 @@
 # Tour registration requirements
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 This document is the source of truth for backend requirements for the tour registration workflow: how a rider applies for a tour and becomes a registered tour rider. The workflow is built on the generic [Event Engine](events.md).
 
@@ -26,7 +26,7 @@ A rider using the Rider App can find a tour that is open for registration and ap
 
 ## Rules
 
-- **Applicant events** run only on a provisioned tour in `PLANNING` status (tour status before `ACTIVE`).
+- **Applicant events** run only on a provisioned tour in `OPEN` status (after `PLANNING`, before `ACTIVE`). An administrator opens the tour.
 - An applicant event does not use ID types or QR codes, and has no event registration step: every applicant is a participant.
 - The backend owns the status transition table. Event configuration chooses which transition an activity performs but cannot add transitions.
 - Decisions and Rider ID allocation are **staff-only**, whatever the self-service flags say.

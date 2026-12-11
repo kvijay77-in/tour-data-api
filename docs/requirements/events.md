@@ -1,5 +1,5 @@
 # Events and hotel logistics requirements
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 This document is the source of truth for backend requirements for non-ride event activities, baggage handling, and hotel allocations.
 
@@ -16,7 +16,7 @@ This document is the source of truth for backend requirements for non-ride event
 - Event definitions require `startDate` and `endDate` (definitions created earlier are accepted without them). Occurrences require `startDate` and `endDate` (multi-day) inside the event dates; `date` remains the occurrence start date.
 - Activities may define a window (`opensOn`/`closesOn`) inside the event dates; an occurrence activity override may change it. The effective window is clipped to the occurrence dates.
 - Organizers start and end occurrences manually. The backend rejects starting an occurrence outside its dates, and records outside the activity window (staff records use the record timestamp date; rider self-service uses the current UTC date).
-- Events have a `participantScope`: `TOUR_RIDER` (default, the tour's riders) or `APPLICANT` (riders applying for the tour; see [Tour registration requirements](tour-registration.md)). `APPLICANT` events use no ID types, QR codes or event registration, and run only on a provisioned `PLANNING` tour.
+- Events have a `participantScope`: `TOUR_RIDER` (default, the tour's riders) or `APPLICANT` (riders applying for the tour; see [Tour registration requirements](tour-registration.md)). `APPLICANT` events use no ID types, QR codes or event registration, and run only on a provisioned `OPEN` tour.
 - Activities may declare an `effect` (default `NONE`). `CAPTURE_INPUT` with `inputFields` is allowed in both scopes; `CREATE_PARTICIPANT`, `SET_STATUS`, `WITHDRAW_PARTICIPANT` and `ALLOCATE_RIDER_ID` only on `APPLICANT` events. `SET_STATUS` and `ALLOCATE_RIDER_ID` are always staff-only. A record with an effect is written atomically with the participant change, and records that changed a participant cannot be cancelled.
 - With registration enabled, riders register for a PLANNED occurrence and staff/rider recording is blocked for unregistered riders. With registration disabled, on-tour riders except `EXITED`/`WITHDRAWN` count as registered.
 - Rider registration and self-record APIs derive identity from the signed-in Rider API caller. Self-records omit QR/type-code data and reuse shared sequence, prerequisite, opt-out, variant, duplicate, and cancel rules.

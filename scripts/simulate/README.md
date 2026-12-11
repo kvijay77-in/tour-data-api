@@ -3,7 +3,7 @@ _Last updated: 2026-12-10_
 
 Generate and load tour-specific test data into DynamoDB tables for development and testing of the Tour Data API. This utility is template-driven — define a scenario in YAML and the script generates tour riders, rides, check-in records, or events-engine test data (event definitions, occurrences, activity scans, hotels, and room allocations) accordingly.
 
-**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table. The `tour_registration_generation` scenario creates applicants for a `PLANNING` tour from existing profiles and also writes `RiderTours`, `TourMaster` registration fields and an optional `ID_SEQUENCE` override.
+**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table. The `tour_registration_generation` scenario creates applicants for an `OPEN` tour from existing profiles and also writes `RiderTours`, `TourMaster` registration fields and an optional `ID_SEQUENCE` override.
 
 ## Prerequisites
 
@@ -52,7 +52,7 @@ python scripts/simulate/generate_data.py \
   --scenario scripts/simulate/scenarios/event_day0_registration.yaml \
   --include-in-progress
 
-# Tour registration: applicants in every status for a PLANNING tour
+# Tour registration: applicants in every status for an OPEN tour
 python scripts/simulate/generate_data.py \
   --scenario scripts/simulate/scenarios/tour_registration.yaml --dry-run
 ```
@@ -464,7 +464,7 @@ Linked occurrences (for example Baggage Loading/Unloading) are resolved automati
 
 The `tour_registration_generation` scenario populates the [tour registration](../../docs/design/tour-registration.md) workflow. `scenarios/tour_registration.yaml` is the ready-to-use example.
 
-**Prerequisites:** the tour exists in `TourMaster`, is provisioned (the `TourApplicant-{tourId}` table exists) and is in `PLANNING` status; enough `RiderProfile` items that are not yet applicants or riders of the tour (the sum of `status_mix`). A tour that already issued IDs needs `--clean` (or `options.clean_before_load`).
+**Prerequisites:** the tour exists in `TourMaster`, is provisioned (the `TourApplicant-{tourId}` table exists) and is in `OPEN` status; enough `RiderProfile` items that are not yet applicants or riders of the tour (the sum of `status_mix`). A tour that already issued IDs needs `--clean` (or `options.clean_before_load`).
 
 ```yaml
 scenario:        # type: tour_registration_generation, mode: create
@@ -555,5 +555,5 @@ scripts/simulate/
 - The script does not create or provision DynamoDB tables. Tables must exist before running.
 - Rider profiles must already exist in the RiderProfile table — the script does not create profiles.
 - `event_data_generation` scenarios require riders already registered in `TourRider-{tourId}` — run a `tour_data_generation` scenario for the tour first.
-- `tour_registration_generation` runs only on a provisioned `PLANNING` tour and creates exactly one occurrence for the registration event.
+- `tour_registration_generation` runs only on a provisioned `OPEN` tour and creates exactly one occurrence for the registration event.
 - `room_allocation` generation assigns a single hotel per configured night; multi-hotel nights require multiple manually-listed room allocation entries (not currently auto-generated).

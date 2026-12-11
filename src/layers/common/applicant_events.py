@@ -67,13 +67,13 @@ def _tour_registration_error(
 ) -> Optional[Dict[str, Any]]:
     if (
         not tour
-        or tour.get("status") != TourStatus.PLANNING.value
+        or tour.get("status") != TourStatus.OPEN.value
         or not tour.get("provisionedAt")
     ):
         return error_response(
             "TOUR_NOT_IN_REGISTRATION",
             "Registration activities are only available on a provisioned tour "
-            "in PLANNING status.",
+            "in OPEN status.",
             status_code=409,
         )
     return None

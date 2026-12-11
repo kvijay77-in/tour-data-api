@@ -43,6 +43,7 @@ from typing import Any, Dict, List, Optional, Set
 from logger import get_logger
 from response import forbidden_response
 from dynamodb_utils import get_tour_item
+from models import TourStatus
 
 logger = get_logger(__name__)
 
@@ -198,6 +199,15 @@ ROLE_PRIORITY_ORDER = (
 LOW_PRIORITY_STANDARD_GROUPS = (
     "HOTEL_STAFF",
     "GUEST",
+)
+
+# Tour statuses that only callers with TOUR_MANAGE (ADMINISTRATOR) may read.
+ADMIN_ONLY_TOUR_STATUSES = frozenset(
+    {
+        TourStatus.PLANNING.value,
+        TourStatus.PROVISIONING.value,
+        TourStatus.CANCELLED.value,
+    }
 )
 
 

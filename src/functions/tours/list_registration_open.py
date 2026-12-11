@@ -33,7 +33,7 @@ def lambda_handler(event, context):
     items = query_items(
         table_name_env="TOUR_MASTER_TABLE",
         key_condition_expression="#status = :status",
-        expression_values={":status": TourStatus.PLANNING.value},
+        expression_values={":status": TourStatus.OPEN.value},
         expression_names={"#status": "status"},
         index_name="StatusIndex",
     )
