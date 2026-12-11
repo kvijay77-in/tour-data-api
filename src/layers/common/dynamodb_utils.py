@@ -458,6 +458,8 @@ def _do_batch_get_items(
     table_name: str, keys: List[Dict[str, str]]
 ) -> List[Dict[str, Any]]:
     """Internal helper for batch get operations"""
+    # BatchGetItem rejects a request that repeats a key (ValidationException).
+    keys = list({tuple(sorted(key.items())): key for key in keys}.values())
     try:
         batch_size = 100
         all_items = []
