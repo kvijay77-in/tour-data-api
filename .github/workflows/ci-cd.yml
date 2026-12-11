@@ -88,12 +88,16 @@ jobs:
       - name: Run unit tests
         run: make test-ci
 
-      - name: Upload coverage reports
-        uses: codecov/codecov-action@v7
-        with:
-          files: ./coverage.xml
-          flags: unittests
-          name: codecov-umbrella
+      - name: Coverage summary
+        run: |
+          {
+            echo "## Code coverage: $(python -m coverage report --format=total)%"
+            echo "<details><summary>Coverage by file</summary>"
+            echo
+            python -m coverage report --format=markdown
+            echo
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build Application
