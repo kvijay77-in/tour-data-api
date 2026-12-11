@@ -1,5 +1,5 @@
 # Data model
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 ## Table strategy
 
@@ -17,7 +17,7 @@ Tour provisioning creates or repairs the complete set of **14** tour-specific ta
 | `RiderProfile` | `profileId` | Tour-independent rider identity and profile attributes |
 | `RiderTours` | `profileId` + `tourId`; GSI `TourStatusIndex` on `tourId` + `status` | Rider participation lifecycle for each tour, written by the [tour registration](tour-registration.md) workflow: `status` (applicant status), `preRegistrationId`, `riderId` (once allocated), milestone dates `appliedOn`, `confirmedOn`, `tourFeePaidOn`, `registeredOn`, `withdrawnOn` |
 | `RiderCognitoUser` | `cognitoUserName` | Maps a rider Cognito identity to a profile |
-| `TourMaster` | `tourId`; GSI `StatusIndex` on `status` | Tour registry and lifecycle. Registration fields: `registrationOpen`, `registrationEventId` (maintained by `APPLICANT` occurrence start/complete/cancel), ID counters `preRegistrationSeq`, `riderSeq`, and the locked ID format `idSequenceConfig` / `idSequenceLockedAt` |
+| `TourMaster` | `tourId`; GSI `StatusIndex` on `status` | Tour registry and lifecycle. `status`: `PLANNING`, `PROVISIONING`, `OPEN`, `ACTIVE`, `COMPLETED`, `ARCHIVED` or `CANCELLED`. Registration fields: `registrationOpen`, `registrationEventId` (maintained by `APPLICANT` occurrence start/complete/cancel), ID counters `preRegistrationSeq`, `riderSeq`, and the locked ID format `idSequenceConfig` / `idSequenceLockedAt` |
 | `AppConfig` | `configType` + `configId` | Shared application, ID-code, ID-sequence (`ID_SEQUENCE`), artifact, hotel-upload, notification, and profile configuration |
 | `NotificationRule` | `ruleId` | Notification rules and message templates |
 | `RiderNotification` | `audience` + `sk` | Rider notification inbox and read state |
@@ -50,6 +50,8 @@ The stack name and tour ID are part of each physical table name. The tour-specif
 
 ## Provisioning and lifecycle
 
-Tour tables are provisioned by `scripts/provision_tour.py` / `make provision-tour` or by the tour APIs. `PUT /v1/tours/{tourId}/provision` idempotently repairs a provisioned tour by creating missing table types, including `EventRegistration` and `TourApplicant`, without changing the tour record's `provisionedAt` value. Archive export and deletion iterate the same table inventory. Provisioning and cleanup behavior is implemented in `src/layers/common/tour_provisioning.py`, `scripts/provision_tour.py`, and `scripts/cleanup_tour_tables.py`.
+Tour status flows `PLANNING` → `PROVISIONING` → `OPEN` → `ACTIVE` → `COMPLETED` → `ARCHIVED`, and `CANCELLED` may be set at any point; transitions are not enforced. Provisioning returns the tour to `PLANNING`. Archiving a `CANCELLED` tour sets `ARCHIVED` and appends `CANCELLED TOUR` to `description`.
+
+Tour tables are provisioned by `scripts/provision_tour.py` / `make provision-tour` or by the tour APIs. `PUT /v1/tours/{tourId}/provision` idempotently repairs a provisioned tour by creating missing table types, including `EventRegistration` and `TourApplicant`, without changing the tour record's `provisionedAt` value. Archive export and deletion iterate the same table inventory, one table at a time: the table is exported to S3, its key is saved in `TourMaster.archiveExportKeys`, and then it is deleted. A failed export stops the run and leaves the tour status unchanged, so the tour may be partly archived; running archive again skips tables that are already deleted or being deleted and keeps their saved keys. Provisioning and cleanup behavior is implemented in `src/layers/common/tour_provisioning.py`, `scripts/provision_tour.py`, and `scripts/cleanup_tour_tables.py`.
 
 See the [API reference](api-reference.md#tours) for provisioning request semantics and the [deployment guide](../guides/deployment.md#after-deployment-provisioning-a-tour) for operator steps.

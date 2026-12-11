@@ -8,7 +8,8 @@ tour-data-api/
 ├── .github/
 │   ├── copilot-instructions.md
 │   └── workflows/
-│       └── ci-cd.yml
+│       ├── ci-cd.yml
+│       └── ci-checks.yml
 ├── cloudformation/
 │   ├── consumer-read-access.yaml
 │   ├── deploy-access.yaml

@@ -28,6 +28,8 @@ rides and events created before these settings existed resolve to the defaults.
 
 from typing import Any, Dict, List, Optional
 
+from models import TourStatus
+
 STAGE_TYPE_SELF_CHECKIN_DEFAULTS = {
     "START": True,
     "FINISH": True,
@@ -130,11 +132,17 @@ def activity_self_service_allowed(
 
 
 def apply_tour_defaults(tour: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Return the tour with ``selfQuitRidingAllowed`` always present (missing -> false)."""
+    """Return the tour with its read-time defaults applied.
+
+    ``selfQuitRidingAllowed`` is always present (missing -> false), and
+    ``registrationOpen`` is reported false unless the tour is ``OPEN``.
+    """
     if tour is None:
         return None
     result = dict(tour)
     result["selfQuitRidingAllowed"] = (
         _explicit_bool(tour.get("selfQuitRidingAllowed")) is True
     )
+    if "registrationOpen" in result and result.get("status") != TourStatus.OPEN.value:
+        result["registrationOpen"] = False
     return result

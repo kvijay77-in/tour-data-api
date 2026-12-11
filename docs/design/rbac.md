@@ -1,5 +1,5 @@
 # Role-based access control
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 ## Source of truth
 
@@ -29,6 +29,10 @@ Use these exact permission values from the `Permission` enum:
 `APPLICANT_MANAGE` (tour registration: applicant list/get and staff records on `APPLICANT` events) is granted to `ADMINISTRATOR` and `SUPER_USER`. `PERSONAL_CODE_MANAGE` (personal-code search and update) is granted to `ADMINISTRATOR` only.
 
 The staff event record and record-cancel handlers choose the permission from the event's `participantScope`: `APPLICANT` events require `APPLICANT_MANAGE` and skip tour-user activity assignment checks; `TOUR_RIDER` events require `EVENT_SCAN` with the assignment checks below. `SET_STATUS` and `ALLOCATE_RIDER_ID` activities are never recordable through Rider API self-service, whatever the self-service settings say.
+
+## Tour visibility by status
+
+`GET /v1/tours` and `GET /v1/tours/{tourId}` (both APIs) return `PLANNING`, `PROVISIONING` and `CANCELLED` tours only to callers with `TOUR_MANAGE` (`ADMINISTRATOR`). Other callers do not see them in lists and get `404` for a single tour.
 
 ## Pit-stop stage restrictions
 

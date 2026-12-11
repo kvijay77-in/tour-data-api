@@ -1,5 +1,5 @@
 # API reference
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 [← Architecture](architecture.md)
 
@@ -194,12 +194,12 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
 | `GET /v1/tours/active` | None | None | None | No body required; returns all ACTIVE tours as `{ "tours": [...], "count": N }` (same structure as `GET /v1/tours`); returns `404 NO_ACTIVE_TOUR` when none are active; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
-| `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage), `registrationOpen`, `idSequenceLocked`, `preRegistrationSeq` and `riderSeq` (read-only) |
-| `GET /v1/tours` | None | `status` (optional) | None | `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
+| `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage), `registrationOpen` (`false` unless the tour is `OPEN`), `idSequenceLocked`, `preRegistrationSeq` and `riderSeq` (read-only); `PLANNING`, `PROVISIONING` and `CANCELLED` tours return `404` to callers other than `ADMINISTRATOR` |
+| `GET /v1/tours` | None | `status` (optional), `includeCancelled` (optional, default false) | None | `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED`; `PLANNING`, `PROVISIONING` and `CANCELLED` tours are returned to `ADMINISTRATOR` only (other callers get them filtered out, so filtering on one returns an empty list); `CANCELLED` tours are left out unless `status=CANCELLED` or `includeCancelled=true`; `includeCancelled` is ignored when `status` is supplied; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage); `registrationOpen`, when present, is `false` unless the tour is `OPEN` |
 | `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 14 tour tables only when `true`; successful provisioning sets `provisionedAt` |
-| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED`; `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 14 tables and sets `provisionedAt`; repeat provisioning is rejected |
+| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED` (transitions are not enforced; set `OPEN` to start registration, `CANCELLED` to cancel); `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 14 tables and sets `provisionedAt`; repeat provisioning is rejected |
 | `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration` and `TourApplicant`; does not modify TourMaster, including `provisionedAt` |
-| `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE` or `COMPLETED`; ARCHIVED cannot be archived again |
+| `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE`, `COMPLETED` or `CANCELLED`; ARCHIVED cannot be archived again; archiving a `CANCELLED` tour appends `CANCELLED TOUR` to `description`; a failed export returns `500 ARCHIVE_EXPORT_FAILED` and stops without deleting that table or the remaining ones; run the request again to continue |
 
 #### Riders
 
@@ -274,14 +274,14 @@ Rules for `participantScope=APPLICANT`: `registrationEnabled` must be false; `de
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `GET /v1/tours/registration-open` | None | None | None | Rider API, requires `READ`; returns `{tours, count}` for provisioned `PLANNING` tours with `registrationOpen=true` (`tourId, name, description, startDate, endDate, status, registrationEventId`), sorted by `startDate` |
+| `GET /v1/tours/registration-open` | None | None | None | Rider API, requires `READ`; returns `{tours, count}` for provisioned `OPEN` tours with `registrationOpen=true` (`tourId, name, description, startDate, endDate, status, registrationEventId`), sorted by `startDate` |
 | `GET /v1/tours/{tourId}/applicants` | `tourId` (required) | `status`, `search` (≤ 100 chars; name, email, personal code, pre-registration or Rider ID), `limit` (1-100, default 50), `nextToken` | None | TourDataApi, requires `APPLICANT_MANAGE`; returns `tourId, items, count, total, statusCounts, nextToken`; items omit `statusHistory` and add `statusLabel, name, email, personalCode, missingPersonalCode, participantRefs` (`{eventId, activityId, fieldKey, value, mutual}`) |
 | `GET /v1/tours/{tourId}/applicants/{preRegistrationId}` | `tourId, preRegistrationId` (required) | None | None | TourDataApi, requires `APPLICANT_MANAGE`; full applicant including `statusHistory`; `404 APPLICANT_NOT_FOUND` |
 | `GET /v1/tours/{tourId}/applicants/me` | `tourId` (required) | None | None | Rider API, requires `READ`; the caller's applicant row (resolved from the login); audit actor fields are removed and `statusHistory` keeps `status, at, source, eventId, activityId, decision`; `404 APPLICATION_NOT_FOUND` when the caller has not applied |
 | `GET /v1/admin/riders/profiles` | None | `search` (≤ 100 chars; name, email, code), `missingPersonalCode` (`true`/`false`), `tourId` (applicants and riders of one tour), `limit` (1-100, default 50), `nextToken` | None | TourDataApi, requires `PERSONAL_CODE_MANAGE` (ADMINISTRATOR); returns `{items, count, nextToken}`; items contain only `profileId, name, email, personalCode, updatedAt, missingPersonalCode` |
 | `PUT /v1/admin/riders/profile/{profileId}/personal-code` | `profileId` (required) | None | Required: `personalCode` (string, or `null`/empty to clear) | TourDataApi, requires `PERSONAL_CODE_MANAGE`; upper-cased and trimmed; `^[A-Z0-9]{1,20}$` and, when an enabled `SUBSTRING` `ID_CODE_FORMAT` exists, its length; unique (`409 PERSONAL_CODE_ALREADY_EXISTS`); written conditionally on the code read (`409 PROFILE_CHANGED`); sets `personalCodeUpdatedAt/By`; `404 PROFILE_NOT_FOUND`; returns the profile summary |
 
-Applicant activities are recorded through the event record endpoints. Staff calls (`POST .../records`) on `APPLICANT` events require `APPLICANT_MANAGE`, `method=MANUAL` and no `typeCode`; rider calls use `POST .../self-records`. The tour must be provisioned and `PLANNING` (`409 TOUR_NOT_IN_REGISTRATION`).
+Applicant activities are recorded through the event record endpoints. Staff calls (`POST .../records`) on `APPLICANT` events require `APPLICANT_MANAGE`, `method=MANUAL` and no `typeCode`; rider calls use `POST .../self-records`. The tour must be provisioned and `OPEN` (`409 TOUR_NOT_IN_REGISTRATION`).
 
 | Effect | Extra body fields | Result |
 |---|---|---|
@@ -338,7 +338,7 @@ The retired `POST /v1/tours/{tourId}/riders` (temporary `PENDING-` rider IDs) is
 | `GET /v1/tours/{tourId}/rides/today` | `tourId` (required) | None | None | `tourId` format; 404 `NO_ACTIVE_RIDE` when no ride for current UTC date; includes calculated `selfService`: `quitRidingAllowed` (ride override → tour → false), `notRidingAllowed` (START-stage value → false), and ordered `stages` entries with `stageNumber`, `stageId`, `stageType`, `checkInAllowed` (stage override → ride override → START/FINISH true, PIT_STOP false) |
 | `GET /v1/tours/{tourId}/rides` | `tourId` (required) | `status` (optional) | None | `tourId` format; `status` in `OPEN, STARTED, PLANNED, ACTIVE, COMPLETED, CLOSED`; date filter not implemented |
 | `GET /v1/tours/{tourId}/rides/{rideId}` | `tourId, rideId` (required) | None | None | `tourId` format; `rideId` format `RIDE###`; includes the same calculated `selfService` object and fields documented for `/rides/today` |
-| `POST /v1/tours/{tourId}/rides` | `tourId` (required) | None | Required: `rideId, date, rideNo, name, startLocation, finishLocation, totalDistance, flagOffTime, stages`; Optional: `openTime, closeTime, floats, description, selfCheckInAllowed, selfQuitRidingAllowed`; each stage may include `selfCheckInAllowed`; START may include `selfNotRidingAllowed` (default `false`) | date `YYYY-MM-DD`; `flagOffTime/openTime/closeTime` `HH:MM`; `totalDistance > 0`; `rideNo` positive integer; ride-level policy fields accept JSON booleans or `null` (unset, use inheritance); stage policy fields must be JSON booleans; stages must be sequential with exactly one START first and exactly one FINISH last; all intermediate stages are PIT_STOP; `selfNotRidingAllowed` is rejected on non-START stages with `400 VALIDATION_ERROR`; `estimatedOpenTime` and `pitStopDuration` allowed only for PIT_STOP; `pitStopStatus/openedAt/closedAt` are system-managed; floats must contain unique positive `floatNo` values and valid stage numbers; tour status `PLANNING/ACTIVE`; duplicate `rideId` rejected |
+| `POST /v1/tours/{tourId}/rides` | `tourId` (required) | None | Required: `rideId, date, rideNo, name, startLocation, finishLocation, totalDistance, flagOffTime, stages`; Optional: `openTime, closeTime, floats, description, selfCheckInAllowed, selfQuitRidingAllowed`; each stage may include `selfCheckInAllowed`; START may include `selfNotRidingAllowed` (default `false`) | date `YYYY-MM-DD`; `flagOffTime/openTime/closeTime` `HH:MM`; `totalDistance > 0`; `rideNo` positive integer; ride-level policy fields accept JSON booleans or `null` (unset, use inheritance); stage policy fields must be JSON booleans; stages must be sequential with exactly one START first and exactly one FINISH last; all intermediate stages are PIT_STOP; `selfNotRidingAllowed` is rejected on non-START stages with `400 VALIDATION_ERROR`; `estimatedOpenTime` and `pitStopDuration` allowed only for PIT_STOP; `pitStopStatus/openedAt/closedAt` are system-managed; floats must contain unique positive `floatNo` values and valid stage numbers; tour status `PLANNING/OPEN/ACTIVE`; duplicate `rideId` rejected |
 | `PUT /v1/tours/{tourId}/rides/{rideId}` | `tourId, rideId` (required) | None | At least one of: `name, date, rideNo, startLocation, finishLocation, totalDistance, flagOffTime, openTime, closeTime, stages, floats, description, status, selfCheckInAllowed, selfQuitRidingAllowed`; supplied stages accept the same stage policy fields as create | date/time/number checks when fields present; ride-level policy fields accept booleans or `null` (remove stored override and inherit); omission preserves the current value; stage policy fields must be booleans; `status` in `OPEN, STARTED, PLANNED, ACTIVE, COMPLETED, CLOSED`; when `stages` is supplied it must have exactly one START first and one FINISH last and all intermediate stages PIT_STOP; stage updates preserve live pit-stop runtime state; `floats` follows the same validation rules as create |
 | `POST /v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/open` | `tourId, rideId, stageNumber` (required) | None | None | Caller requires `PIT_STOP_MANAGE`; stage must exist, be `PIT_STOP`, and caller must hold matching `PS_<n>_USER` role unless SUPER_USER/ADMINISTRATOR; ride status must be `STARTED`; sets `pitStopStatus=OPEN` and `openedAt` |
 | `POST /v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/close` | `tourId, rideId, stageNumber` (required) | None | None | Caller requires `PIT_STOP_MANAGE`; same stage rules as open; ride status must be `STARTED`; pit stop must already be `OPEN`; sets `pitStopStatus=CLOSED` and `closedAt` |
@@ -523,6 +523,10 @@ Response `200 OK`: returns a single tour object (the same shape as one entry in 
 GET /v1/tours?status=ACTIVE
 ```
 
+Tour status flow: `PLANNING` → `PROVISIONING` → `OPEN` → `ACTIVE` → `COMPLETED` → `ARCHIVED`; `CANCELLED` may be set at any point. Provisioning returns the tour to `PLANNING`; an `ADMINISTRATOR` moves it to `OPEN` with [Update Tour](#update-tour).
+
+An `ADMINISTRATOR` can list cancelled tours with `GET /v1/tours?status=CANCELLED` (only cancelled) or `GET /v1/tours?includeCancelled=true` (all tours, cancelled included).
+
 Response `200 OK`:
 ```json
 {
@@ -674,7 +678,25 @@ Response `200 OK`. Only non-empty tables are exported. `deletedTables` is a coun
     }
   },
   "exportedTables": ["TourRider", "Ride", "CheckIn", "EventRegistration"],
-  "deletedTables": 13
+  "deletedTables": 14
+}
+```
+
+If an export fails, archiving stops and the tour status is unchanged. Tables processed before the failure are already exported and deleted. `details.deletedTables` counts them. Fix the cause and send the same request again to continue; `exportedTables` then includes the exports from earlier runs.
+
+Response `500 Internal Server Error`:
+```json
+{
+  "success": false,
+  "error": {
+    "code": "ARCHIVE_EXPORT_FAILED",
+    "message": "Export of the Ride table failed, so archiving stopped without deleting it. Fix the issue and run archive again to continue.",
+    "details": {
+      "failedTable": "Ride",
+      "deletedTables": 1
+    }
+  },
+  "timestamp": "2026-03-01T10:00:00Z"
 }
 ```
 
@@ -2595,7 +2617,7 @@ Response `200 OK`:
 ```json
 {
   "tours": [
-    { "tourId": "TOT-2027", "name": "Tour of Tamil Nadu 2027", "startDate": "2027-02-10", "endDate": "2027-02-17", "status": "PLANNING", "registrationEventId": "EVT-REGISTRATION" }
+    { "tourId": "TOT-2027", "name": "Tour of Tamil Nadu 2027", "startDate": "2027-02-10", "endDate": "2027-02-17", "status": "OPEN", "registrationEventId": "EVT-REGISTRATION" }
   ],
   "count": 1
 }
@@ -3424,7 +3446,7 @@ Ride self-service also uses existing errors including `RIDE_CLOSED`, `DUPLICATE_
 
 | Code | HTTP | When returned |
 |---|---:|---|
-| `TOUR_NOT_IN_REGISTRATION` | 409 | An `APPLICANT` activity is recorded on a tour that is not provisioned or not `PLANNING` |
+| `TOUR_NOT_IN_REGISTRATION` | 409 | An `APPLICANT` activity is recorded on a tour that is not provisioned or not `OPEN` |
 | `ALREADY_APPLIED` | 409 | The profile already applied for the tour or is already a tour rider |
 | `PROFILE_NOT_FOUND` | 404 | The profile for pre-registration or personal-code update does not exist |
 | `APPLICATION_NOT_FOUND` / `PARTICIPANT_NOT_FOUND` | 404 | The rider has not applied / staff named an unknown pre-registration ID |
@@ -3445,6 +3467,12 @@ Ride self-service also uses existing errors including `RIDE_CLOSED`, `DUPLICATE_
 | `OCCURRENCES_OUTSIDE_RANGE` | 409 | New event dates would exclude an open occurrence (`details.occurrenceIds`) |
 | `SCOPE_LOCKED` | 409 | `participantScope` is changed on an event that has occurrences |
 | `NOT_APPLICABLE` | 400 | Reconciliation is requested for an `APPLICANT` event |
+
+### Tour archive codes
+
+| Code | HTTP | When returned |
+|---|---:|---|
+| `ARCHIVE_EXPORT_FAILED` | 500 | The S3 export of a tour table failed during [Archive Tour](#archive-tour); `details.failedTable` names the table |
 
 ### Event and hotel errors
 

@@ -148,7 +148,7 @@ def registration(monkeypatch):
             tour_provisioning.create_tour_table(client, table_type, TOUR)
 
         dynamodb.Table('test-tour-master').put_item(Item={
-            'tourId': TOUR, 'name': 'Tour of Test', 'status': 'PLANNING',
+            'tourId': TOUR, 'name': 'Tour of Test', 'status': 'OPEN',
             'startDate': '2027-01-10', 'endDate': '2027-01-20',
             'provisionedAt': '2026-01-01T00:00:00Z',
         })
@@ -442,7 +442,7 @@ def test_manual_rider_id_and_conflicts(registration):
     assert _data(automatic)['allocatedRiderId'] == 'R1'
 
 
-def test_tour_must_be_planning(registration):
+def test_tour_must_be_open(registration):
     _setup_event()
     registration['dynamodb'].Table('test-tour-master').update_item(
         Key={'tourId': TOUR}, UpdateExpression='SET #s = :s',

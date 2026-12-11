@@ -12,6 +12,7 @@ from response import success_response, error_response
 from handler_utils import api_handler
 from dynamodb_utils import scan_items, query_items
 from models import TourStatus
+from rbac import ADMIN_ONLY_TOUR_STATUSES, Permission, get_user_permissions
 
 sys.path.insert(0, "/opt/python")
 
@@ -24,7 +25,12 @@ def lambda_handler(event, context):
     List all tours with optional status filter
 
     Query parameters (optional):
-    - status: Filter by tour status (PLANNING, PROVISIONING, ACTIVE, COMPLETED, ARCHIVED)
+    - status: Filter by tour status (PLANNING, PROVISIONING, OPEN, ACTIVE,
+      COMPLETED, ARCHIVED, CANCELLED)
+    - includeCancelled: "true" to include CANCELLED tours when no status filter
+      is given (default "false")
+
+    PLANNING, PROVISIONING and CANCELLED tours are returned to ADMINISTRATOR only.
 
     Returns:
     - 200: List of tours (may be empty)
@@ -34,6 +40,7 @@ def lambda_handler(event, context):
     # Extract query parameters
     query_params = event.get("queryStringParameters") or {}
     status_filter = query_params.get("status")
+    include_cancelled = query_params.get("includeCancelled", "false").lower() == "true"
 
     # Validate status if provided
     if status_filter:
@@ -62,6 +69,15 @@ def lambda_handler(event, context):
     else:
         # Get all tours via scan
         items = scan_items(table_name_env="TOUR_MASTER_TABLE")
+
+    if Permission.TOUR_MANAGE not in get_user_permissions(event):
+        items = [
+            item for item in items if item.get("status") not in ADMIN_ONLY_TOUR_STATUSES
+        ]
+    elif not status_filter and not include_cancelled:
+        items = [
+            item for item in items if item.get("status") != TourStatus.CANCELLED.value
+        ]
 
     logger.info("Found %s tour(s)", len(items))
 

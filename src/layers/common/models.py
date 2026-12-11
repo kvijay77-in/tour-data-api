@@ -48,13 +48,20 @@ def utc_today_iso() -> str:
 
 
 class TourStatus(str, Enum):
-    """Tour status values - flow: PLANNING -> PROVISIONING -> ACTIVE -> COMPLETED -> ARCHIVED"""
+    """Tour status values.
+
+    Flow: PLANNING -> PROVISIONING -> OPEN -> ACTIVE -> COMPLETED -> ARCHIVED.
+    CANCELLED is standalone and may be set at any point of the life-cycle.
+    Transitions are not enforced.
+    """
 
     PLANNING = "PLANNING"
     PROVISIONING = "PROVISIONING"
+    OPEN = "OPEN"
     ACTIVE = "ACTIVE"
     COMPLETED = "COMPLETED"
     ARCHIVED = "ARCHIVED"
+    CANCELLED = "CANCELLED"
 
 
 class RideStatus(str, Enum):

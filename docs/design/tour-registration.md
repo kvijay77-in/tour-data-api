@@ -1,5 +1,5 @@
 # Tour registration
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 The tour registration workflow is an Event Engine event whose `participantScope` is `APPLICANT`. Its participants are **applicants** — rider profiles that applied for a tour — instead of tour riders. Activity **effects** move applicants through a fixed lifecycle. Requirements: [Tour registration requirements](../requirements/tour-registration.md).
 
@@ -62,7 +62,7 @@ flowchart LR
 
 `event_engine.record_activity` applies the shared checks (occurrence `ACTIVE`, activity window, self-service gate and staff-only guard) and hands `APPLICANT` events to `applicant_events.record_applicant_activity`, which:
 
-1. requires the tour to be provisioned and `PLANNING` (`409 TOUR_NOT_IN_REGISTRATION`);
+1. requires the tour to be provisioned and `OPEN` (`409 TOUR_NOT_IN_REGISTRATION`);
 2. accepts only staff `MANUAL` records without `typeCode`, or rider `SELF_SERVICE` records;
 3. resolves the participant: the caller's applicant row (self-service), `participantId` (staff), or — for `CREATE_PARTICIPANT` — the caller's or the body's `profileId` (`409 ALREADY_APPLIED` when the profile already applied or is a tour rider);
 4. checks eligibility, the transition, the inputs, the variant and the duplicate/prerequisite rules;
@@ -102,7 +102,7 @@ The staff record and cancel handlers look up the event scope first: `APPLICANT` 
 ## Dates, windows and discovery
 
 - Applicant occurrences are usually long (weeks). Activity windows (`opensOn`/`closesOn`, overridable per occurrence) limit each step, e.g. the fee payment due date.
-- When an `APPLICANT` occurrence starts, completes or is cancelled, `TourMaster.registrationOpen` and `registrationEventId` are recomputed from the tour's `ACTIVE` applicant occurrences. `GET /v1/tours/registration-open` (Rider API) lists provisioned `PLANNING` tours with `registrationOpen = true`.
+- When an `APPLICANT` occurrence starts, completes or is cancelled, `TourMaster.registrationOpen` and `registrationEventId` are recomputed from the tour's `ACTIVE` applicant occurrences. `GET /v1/tours/registration-open` (Rider API) lists provisioned `OPEN` tours with `registrationOpen = true`. Tour read APIs report `registrationOpen = false` for any other tour status, so moving or cancelling a tour closes registration without changing the stored flag.
 - Rider bootstrap: a rider with no `TourRider` row receives only `APPLICANT` events. For applicant occurrences it adds `participant` (`preRegistrationId`, `status`, `statusLabel`, `riderId`, or `null`) and per activity `eligible`, `windowOpen`, `opensOn`, `closesOn` and, for option inputs, `enabledInputOptions`.
 
 ## Notifications

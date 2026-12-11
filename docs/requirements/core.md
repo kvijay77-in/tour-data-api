@@ -1,5 +1,5 @@
 # Core requirements
-_Last updated: 2026-10-01_
+_Last updated: 2026-12-11_
 
 This document is the source of truth for the backend's core tour, ride, check-in, and platform requirements. Topic-specific requirements are maintained in the sibling files in this folder.
 
@@ -14,6 +14,13 @@ This document is the source of truth for the backend's core tour, ride, check-in
 ## Tour and ride operations
 
 - A tour has a unique `tourId`, name, date range, lifecycle status, and planned ride count.
+- Tour status flows `PLANNING` → `PROVISIONING` → `OPEN` → `ACTIVE` → `COMPLETED` → `ARCHIVED`. `CANCELLED` is standalone and may be set at any point. Transitions are not enforced by the backend.
+- `PLANNING` is for organizers' internal tour planning; provisioning returns the tour to `PLANNING`, and an `ADMINISTRATOR` moves it to `OPEN` to start registration.
+- `PLANNING`, `PROVISIONING` and `CANCELLED` tours are visible to `ADMINISTRATOR` only. `CANCELLED` tours are listed only when the administrator asks for them.
+- A cancelled tour accepts no registration activity, new rides or rider self check-ins.
+- Rides may be created while the tour is `PLANNING`, `OPEN` or `ACTIVE`.
+- `ACTIVE`, `COMPLETED` and `CANCELLED` tours can be archived. Archiving a cancelled tour appends `CANCELLED TOUR` to its description.
+- Archiving must stop if the export of a tour table fails, without deleting that table or the ones not yet processed. Running archive again after the issue is fixed continues with the remaining tables.
 - A tour must be provisioned before tour-specific operations are available. Repair provisioning must be safe for already-provisioned tours and must not change their existing `provisionedAt` timestamp.
 - A ride belongs to one tour and has a date, schedule, distance, status, and ordered stages.
 - Stage numbering starts at zero. Stage `0` is `START`; the final stage is `FINISH`; intermediate pit-stop stages are `PIT_STOP`.

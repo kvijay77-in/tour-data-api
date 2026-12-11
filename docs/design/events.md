@@ -1,5 +1,5 @@
 # Events and hotel logistics
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-11_
 
 The backend event engine extends ride check-ins to non-ride tour activities. It is configuration-driven: event and activity labels, ordering, scan types, optional variants, prerequisites, and occurrence-specific adjustments are data rather than hard-coded workflow branches.
 
@@ -33,7 +33,7 @@ An event definition is stored in `Event-{tourId}`. Its ordered activities are em
 
 The `/v1/tours/{tourId}/events/bootstrap` endpoint supplies event-related data for client startup. This is a data-loading API and does not describe an offline capability in either client app. It returns occurrences whose `endDate` is today or later, with each activity's effective window (`opensOn`, `closesOn`, `windowOpen`). A rider with no `TourRider` row (an applicant) receives only `APPLICANT` events and no baggage or hotel data.
 
-When an `APPLICANT` occurrence starts, completes or is cancelled, `TourMaster.registrationOpen` and `registrationEventId` are recomputed; `GET /v1/tours/registration-open` lists tours open for registration.
+When an `APPLICANT` occurrence starts, completes or is cancelled, `TourMaster.registrationOpen` and `registrationEventId` are recomputed; `GET /v1/tours/registration-open` lists tours in `OPEN` status that are open for registration.
 
 ## Authorization
 
