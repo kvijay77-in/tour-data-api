@@ -8,10 +8,10 @@ import json
 import os
 import re
 import uuid
-from dataclasses import fields as dataclass_fields
+from dataclasses import dataclass, fields as dataclass_fields
 from datetime import date as calendar_date, timedelta
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import unquote_plus
 
 import boto3
@@ -43,6 +43,7 @@ from models import (
     Hotel,
     SELF_SERVICE_METHOD,
     HotelUploadStatus,
+    PAYMENT_METHOD,
     ParticipantScope,
     RoomAllocation,
     TourRiderStatus,
@@ -85,9 +86,11 @@ from rider_identity import (
     require_own_participant_data,
     resolve_caller_applicant,
     resolve_caller_tour_rider,
+    rider_not_in_tour_response,
 )
 import applicant_service
 import event_effects
+import event_payments
 import event_registration
 import event_schedule
 
@@ -291,6 +294,11 @@ def _normalise_activity(
     for prerequisite_id in prerequisite_ids:
         validate_activity_id(prerequisite_id)
 
+    extensions = event_effects.normalise_activity_extensions(activity, scope, index)
+    self_service_allowed = _optional_bool(activity, "selfServiceAllowed")
+    if event_payments.requires_payment(extensions):
+        self_service_allowed = True
+
     return ActivityDefinition(
         activityId=activity["activityId"],
         name=activity["name"],
@@ -303,8 +311,8 @@ def _normalise_activity(
         restrictToAssignedUsers=bool(activity.get("restrictToAssignedUsers", True)),
         variantOptions=activity.get("variantOptions", []) or [],
         notes=activity.get("notes", "") or "",
-        selfServiceAllowed=_optional_bool(activity, "selfServiceAllowed"),
-        **event_effects.normalise_activity_extensions(activity, scope, index),
+        selfServiceAllowed=self_service_allowed,
+        **extensions,
     )
 
 
@@ -346,6 +354,12 @@ def _validate_activities(
             )
 
     return normalized
+
+
+def _payment_rule_response(error: event_payments.PaymentRuleError) -> Dict[str, Any]:
+    return error_response(
+        error.code, error.message, status_code=error.status_code, details=error.details
+    )
 
 
 def _scan_records_for_occurrence(
@@ -646,10 +660,13 @@ def create_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
         ).to_dict()
         event_effects.validate_definition_rules(item)
         _validate_notify_rule_ids(item["activities"])
+        event_payments.check_amount_limit(item["activities"], [])
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
         )
+    except event_payments.PaymentRuleError as exc:
+        return _payment_rule_response(exc)
 
     try:
         put_tour_item(
@@ -743,10 +760,16 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
         event_effects.validate_definition_rules(updated)
         if "activities" in body:
             _validate_notify_rule_ids(updated["activities"])
+            event_payments.check_payment_lock(existing, updated["activities"])
+            event_payments.check_amount_limit(
+                updated["activities"], existing["activities"]
+            )
     except ValidationError as exc:
         return error_response(
             "VALIDATION_ERROR", exc.message, status_code=400, details=exc.details
         )
+    except event_payments.PaymentRuleError as exc:
+        return _payment_rule_response(exc)
 
     if "startDate" in body or "endDate" in body:
         outside = [
@@ -770,11 +793,33 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
     updated["updatedAt"] = utc_now_iso()
     updated["updatedBy"] = get_claim(event, "sub")
 
+    # A first payment order may lock an activity while this update is being checked;
+    # writing only over the lock list that was read keeps that lock.
+    locked = existing.get("paymentLockedActivityIds")
+    condition = "attribute_exists(eventId) AND " + (
+        "paymentLockedActivityIds = :locked"
+        if locked
+        else "attribute_not_exists(paymentLockedActivityIds)"
+    )
     try:
         put_tour_item(
-            "Event", tour_id, updated, condition_expression="attribute_exists(eventId)"
+            "Event",
+            tour_id,
+            updated,
+            condition_expression=condition,
+            expression_values={":locked": locked} if locked else None,
         )
-    except ClientError:
+    except ClientError as exc:
+        if (
+            exc.response.get("Error", {}).get("Code")
+            == "ConditionalCheckFailedException"
+        ):
+            return error_response(
+                "PAYMENT_LOCKED",
+                "A payment was started while the event was being updated; "
+                "reload and try again.",
+                status_code=409,
+            )
         return internal_error_response("Failed to update event")
     return success_response(updated)
 
@@ -1051,6 +1096,14 @@ def update_activity_override(event: Dict[str, Any]) -> Dict[str, Any]:
             "OCCURRENCE_CLOSED", "Occurrence is already closed.", status_code=409
         )
 
+    payment_field = event_payments.override_payment_field(body)
+    if payment_field:
+        return error_response(
+            "PAYMENT_NOT_OVERRIDABLE",
+            "Payment settings cannot be changed for one occurrence.",
+            status_code=422,
+            details={"field": payment_field},
+        )
     activity_id = body.get("activityId")
     if not activity_id:
         return error_response(
@@ -1511,7 +1564,11 @@ def record_rules_error(
 ) -> Optional[Dict[str, Any]]:
     """Duplicate, sequence and prerequisite rules shared by both participant scopes."""
     activity_id = activity.get("activityId")
-    if event_effects.effect_of(activity) not in event_effects.REPEATABLE_EFFECTS:
+    # One payment per participant, so a payment activity is never repeatable.
+    if (
+        event_payments.requires_payment(activity)
+        or event_effects.effect_of(activity) not in event_effects.REPEATABLE_EFFECTS
+    ):
         for record in records:
             if (
                 record.get("riderId") == participant_id
@@ -1563,6 +1620,128 @@ def record_rules_error(
     return None
 
 
+def _load_record_target(
+    tour_id: str, event_id: str, occurrence_id: str, activity_id: str
+) -> Tuple[
+    Optional[Dict[str, Any]],
+    Optional[Dict[str, Any]],
+    Optional[Dict[str, Any]],
+    Optional[Dict[str, Any]],
+]:
+    """Return ``(eventDefinition, occurrence, activity, error)`` of a record."""
+    event_definition = _get_event_definition(tour_id, event_id)
+    occurrence = _get_occurrence(tour_id, event_id, occurrence_id)
+    if not event_definition:
+        error = error_response("EVENT_NOT_FOUND", "Event not found.", status_code=404)
+        return None, None, None, error
+    if not occurrence:
+        error = error_response(
+            "OCCURRENCE_NOT_FOUND", "Occurrence not found.", status_code=404
+        )
+        return None, None, None, error
+    activity = _get_activity(event_definition, activity_id)
+    if not activity:
+        return None, None, None, _activity_not_found()
+    return event_definition, occurrence, activity, None
+
+
+def _activity_not_found() -> Dict[str, Any]:
+    return error_response("ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404)
+
+
+def _occurrence_open_error(
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+    body: Dict[str, Any],
+    self_service: bool,
+) -> Optional[Dict[str, Any]]:
+    if occurrence.get("status") != EventOccurrenceStatus.ACTIVE.value:
+        return error_response(
+            "OCCURRENCE_NOT_ACTIVE", "Occurrence is not active.", status_code=409
+        )
+    return _activity_window_error(occurrence, activity, body, self_service)
+
+
+def _self_service_error(
+    event_definition: Dict[str, Any],
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    if is_staff_only_effect(activity):
+        return error_response(
+            "STAFF_ONLY_ACTIVITY",
+            "Only organizers can record this activity.",
+            status_code=403,
+        )
+    if not _activity_self_service(event_definition, occurrence, activity):
+        return error_response(
+            "SELF_SERVICE_NOT_ALLOWED",
+            "Self-service is not allowed for this activity.",
+            status_code=403,
+        )
+    return None
+
+
+def _unavailable_activity_error(
+    occurrence: Dict[str, Any], activity: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """Riders do not see disabled or organiser-skipped activities."""
+    if not _effective_activity_enabled(
+        occurrence, activity
+    ) or _is_activity_skipped_by_organizer(occurrence, activity.get("activityId")):
+        return _activity_not_found()
+    return None
+
+
+def _registered_rider(
+    tour_id: str,
+    event_definition: Dict[str, Any],
+    occurrence_id: str,
+    rider_id: Optional[str],
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Return ``(tourRider, error)`` including the event registration rule."""
+    rider = get_tour_item("TourRider", tour_id, {"riderId": rider_id})
+    if not rider:
+        return None, error_response(
+            "RIDER_NOT_FOUND", "Rider not found.", status_code=404
+        )
+    if event_definition.get(
+        "registrationEnabled"
+    ) is True and not event_registration.get_registration(
+        tour_id, occurrence_id, rider_id
+    ):
+        return None, error_response(
+            "RIDER_NOT_REGISTERED_FOR_EVENT",
+            "The rider is not registered for this event occurrence.",
+            status_code=403,
+        )
+    return rider, None
+
+
+def _payment_record_error(
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+    body: Dict[str, Any],
+    self_service: bool,
+) -> Optional[Dict[str, Any]]:
+    """A payment activity is completed only by paying; riders may still opt out."""
+    if not event_payments.requires_payment(activity):
+        return None
+    if not self_service:
+        return error_response(
+            "USE_OFFLINE_PAYMENT",
+            "This activity needs a payment; record an offline payment instead.",
+            status_code=409,
+        )
+    if body.get("outcome") == EventRecordOutcome.OPTED_OUT.value:
+        return None
+    return _unavailable_activity_error(occurrence, activity) or error_response(
+        "PAYMENT_REQUIRED",
+        "This activity is completed by paying for it.",
+        status_code=409,
+    )
+
+
 def record_activity(
     event: Dict[str, Any],
     tour_id: str,
@@ -1587,55 +1766,35 @@ def record_activity(
     allowed-ID-type check is skipped, disabled or organiser-skipped activities are
     not available, and ``variantSelected`` is only required for ``COMPLETED``.
     """
-    event_definition = _get_event_definition(tour_id, event_id)
-    occurrence = _get_occurrence(tour_id, event_id, occurrence_id)
-    if not event_definition:
-        return error_response("EVENT_NOT_FOUND", "Event not found.", status_code=404)
-    if not occurrence:
-        return error_response(
-            "OCCURRENCE_NOT_FOUND", "Occurrence not found.", status_code=404
-        )
-    activity = _get_activity(event_definition, body["activityId"])
-    if not activity:
-        return error_response(
-            "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
-        )
+    event_definition, occurrence, activity, error = _load_record_target(
+        tour_id, event_id, occurrence_id, body["activityId"]
+    )
+    if error:
+        return error
     if not self_service and not _effective_activity_enabled(occurrence, activity):
-        return error_response(
-            "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
-        )
+        return _activity_not_found()
 
-    if occurrence.get("status") != EventOccurrenceStatus.ACTIVE.value:
-        return error_response(
-            "OCCURRENCE_NOT_ACTIVE", "Occurrence is not active.", status_code=409
-        )
-
-    window_error = _activity_window_error(occurrence, activity, body, self_service)
-    if window_error:
-        return window_error
-
+    # Staff get USE_OFFLINE_PAYMENT whatever the occurrence state: offline payments
+    # are also taken after the window has closed.
+    if not self_service:
+        error = _payment_record_error(occurrence, activity, body, self_service)
+        if error:
+            return error
+    error = _occurrence_open_error(occurrence, activity, body, self_service)
+    if error:
+        return error
     if self_service:
-        if is_staff_only_effect(activity):
-            return error_response(
-                "STAFF_ONLY_ACTIVITY",
-                "Only organizers can record this activity.",
-                status_code=403,
-            )
-        if not _activity_self_service(event_definition, occurrence, activity):
-            return error_response(
-                "SELF_SERVICE_NOT_ALLOWED",
-                "Self-service is not allowed for this activity.",
-                status_code=403,
-            )
+        error = _self_service_error(
+            event_definition, occurrence, activity
+        ) or _payment_record_error(occurrence, activity, body, self_service)
+        if error:
+            return error
 
     if event_effects.is_applicant_event(event_definition):
-        if self_service and (
-            not _effective_activity_enabled(occurrence, activity)
-            or _is_activity_skipped_by_organizer(occurrence, activity.get("activityId"))
-        ):
-            return error_response(
-                "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
-            )
+        if self_service:
+            error = _unavailable_activity_error(occurrence, activity)
+            if error:
+                return error
         import applicant_events  # pylint: disable=import-outside-toplevel
 
         return applicant_events.record_applicant_activity(
@@ -1662,20 +1821,9 @@ def record_activity(
             exc.code, exc.message, status_code=422, details=exc.details
         )
 
-    rider = get_tour_item("TourRider", tour_id, {"riderId": rider_id})
-    if not rider:
-        return error_response("RIDER_NOT_FOUND", "Rider not found.", status_code=404)
-
-    if event_definition.get(
-        "registrationEnabled"
-    ) is True and not event_registration.get_registration(
-        tour_id, occurrence_id, rider_id
-    ):
-        return error_response(
-            "RIDER_NOT_REGISTERED_FOR_EVENT",
-            "The rider is not registered for this event occurrence.",
-            status_code=403,
-        )
+    rider, error = _registered_rider(tour_id, event_definition, occurrence_id, rider_id)
+    if error:
+        return error
 
     if not self_service:
         access_denied = _check_event_scan_access(
@@ -1684,13 +1832,10 @@ def record_activity(
         if access_denied:
             return access_denied
 
-    if self_service and (
-        not _effective_activity_enabled(occurrence, activity)
-        or _is_activity_skipped_by_organizer(occurrence, activity.get("activityId"))
-    ):
-        return error_response(
-            "ACTIVITY_NOT_FOUND", "Activity not found.", status_code=404
-        )
+    if self_service:
+        error = _unavailable_activity_error(occurrence, activity)
+        if error:
+            return error
 
     flagged = False
     flag_reason = None
@@ -1748,9 +1893,6 @@ def record_activity(
     variant_selected = body.get("variantSelected")
 
     records = occurrence_records(tour_id, occurrence_id)
-    completion_before = _rider_event_completion_reached(
-        rider_id, event_definition, occurrence, records
-    )
     rule_error = record_rules_error(
         event_definition, occurrence, activity, records, rider_id
     )
@@ -1808,7 +1950,36 @@ def record_activity(
             )
         return internal_error_response("Failed to create activity record")
 
+    _notify_tour_rider_record(
+        tour_id,
+        event_definition,
+        occurrence,
+        activity,
+        rider,
+        records,
+        item,
+        recorded_by,
+    )
+    return success_response(item, status_code=201)
+
+
+def _notify_tour_rider_record(
+    tour_id: str,
+    event_definition: Dict[str, Any],
+    occurrence: Dict[str, Any],
+    activity: Dict[str, Any],
+    rider: Dict[str, Any],
+    records: List[Dict[str, Any]],
+    item: Dict[str, Any],
+    actor: str,
+) -> None:
+    """Notifications of a new tour rider record. ``records`` excludes ``item``."""
+    rider_id = item["riderId"]
+    event_id = item["eventId"]
     notification_config = event_definition.get("notificationConfig") or {}
+    completion_before = _rider_event_completion_reached(
+        rider_id, event_definition, occurrence, records
+    )
     completion_after = _rider_event_completion_reached(
         rider_id, event_definition, occurrence, records + [item]
     )
@@ -1826,13 +1997,13 @@ def record_activity(
                 "tourId": tour_id,
                 "eventId": event_id,
                 "eventName": event_definition.get("eventName"),
-                "occurrenceId": occurrence_id,
+                "occurrenceId": item["occurrenceId"],
                 "riderId": rider_id,
-                "activityId": body["activityId"],
-                "timestamp": body["timestamp"],
+                "activityId": item["activityId"],
+                "timestamp": item["timestamp"],
             },
             audience_override=[f"TOUR#{tour_id}#RIDER#{rider_id}"],
-            actor=recorded_by,
+            actor=actor,
         )
     if activity.get("notifyOnRecordRuleId"):
         notify(
@@ -1842,15 +2013,229 @@ def record_activity(
                 "tourId": tour_id,
                 "eventId": event_id,
                 "eventName": event_definition.get("eventName"),
-                "activityId": body["activityId"],
+                "activityId": item["activityId"],
                 "activityName": activity.get("name"),
                 "riderId": rider_id,
                 "profileId": rider.get("profileId"),
             },
             audience_override=[f"TOUR#{tour_id}#RIDER#{rider_id}"],
-            actor=recorded_by,
+            actor=actor,
         )
-    return success_response(item, status_code=201)
+
+
+# ---------------------------------------------------------------------------
+# Payments: eligibility check and completion (called by the payments layer)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RecordContext:
+    """The activity and participant a payment completes."""
+
+    event_definition: Dict[str, Any]
+    occurrence: Dict[str, Any]
+    activity: Dict[str, Any]
+    participant_id: str
+    participant_type: str
+    rider: Optional[Dict[str, Any]] = None
+    applicant: Optional[Dict[str, Any]] = None
+
+
+@dataclass
+class PaymentCompletion:
+    """The writes that complete a paid activity, for the caller's transaction.
+
+    ``items`` are ``transact_write`` operations; call ``after_commit`` once they
+    are written. When a record already exists, ``items`` is empty and
+    ``existing_record`` holds it. ``status_not_applied`` means the configured
+    ``onSuccessStatus`` could not be set.
+    """
+
+    items: List[Dict[str, Any]]
+    after_commit: Callable[[], None]
+    record: Optional[Dict[str, Any]] = None
+    existing_record: Optional[Dict[str, Any]] = None
+    status_not_applied: bool = False
+
+
+def check_self_record_eligibility(
+    tour_id: str,
+    event_id: str,
+    occurrence_id: str,
+    activity_id: str,
+    identity: Dict[str, Any],
+) -> Tuple[Optional[RecordContext], Optional[Dict[str, Any]]]:
+    """Run the rider self-record checks of an activity without writing anything.
+
+    ``identity`` comes from the caller's login, never from the request:
+    ``profileId`` and, for tour rider events, ``riderId``. Returns
+    ``(context, None)`` or ``(None, error_response)``. It applies to existing
+    participants, so not to pre-registration.
+    """
+    event_definition, occurrence, activity, error = _load_record_target(
+        tour_id, event_id, occurrence_id, activity_id
+    )
+    if error:
+        return None, error
+    error = _occurrence_open_error(
+        occurrence, activity, {}, True
+    ) or _self_service_error(event_definition, occurrence, activity)
+    if error:
+        return None, error
+
+    context = RecordContext(
+        event_definition=event_definition,
+        occurrence=occurrence,
+        activity=activity,
+        participant_id="",
+        participant_type=event_effects.scope_of(event_definition),
+    )
+    if event_effects.is_applicant_event(event_definition):
+        import applicant_events  # pylint: disable=import-outside-toplevel
+
+        error = _unavailable_activity_error(occurrence, activity)
+        if error:
+            return None, error
+        context.applicant, error = applicant_events.check_self_record_applicant(
+            tour_id, activity, identity.get("profileId")
+        )
+        if error:
+            return None, error
+        context.participant_id = context.applicant["preRegistrationId"]
+    else:
+        if not identity.get("riderId"):
+            return None, rider_not_in_tour_response()
+        context.rider, error = _registered_rider(
+            tour_id, event_definition, occurrence_id, identity["riderId"]
+        )
+        if error:
+            return None, error
+        if not event_registration.is_active_rider(context.rider):
+            return None, rider_not_in_tour_response()
+        error = _unavailable_activity_error(occurrence, activity)
+        if error:
+            return None, error
+        context.participant_id = identity["riderId"]
+
+    error = record_rules_error(
+        event_definition,
+        occurrence,
+        activity,
+        occurrence_records(tour_id, occurrence_id),
+        context.participant_id,
+    )
+    if error:
+        return None, error
+    return context, None
+
+
+def load_payment_record_context(
+    tour_id: str, order: Dict[str, Any]
+) -> Tuple[Optional[RecordContext], Optional[Dict[str, Any]]]:
+    """The context of a paid activity order, without eligibility checks.
+
+    The money has been taken, so the occurrence state, window and participant
+    status no longer prevent the record.
+    """
+    event_definition, occurrence, activity, error = _load_record_target(
+        tour_id, order["eventId"], order["occurrenceId"], order["activityId"]
+    )
+    if error:
+        return None, error
+    participant_id = order["participantId"]
+    context = RecordContext(
+        event_definition=event_definition,
+        occurrence=occurrence,
+        activity=activity,
+        participant_id=participant_id,
+        participant_type=event_effects.scope_of(event_definition),
+    )
+    if event_effects.is_applicant_event(event_definition):
+        context.applicant = applicant_service.get_applicant(tour_id, participant_id)
+    else:
+        context.rider = get_tour_item("TourRider", tour_id, {"riderId": participant_id})
+    return context, None
+
+
+def build_payment_completion_items(
+    tour_id: str,
+    context: RecordContext,
+    order: Dict[str, Any],
+    method: str,
+    recorded_by: str,
+    late: bool,
+) -> PaymentCompletion:
+    """Build the record (and applicant status change) of a successful payment.
+
+    ``method`` is ``PAYMENT`` (online) or ``MANUAL`` (offline). Nothing is
+    written here. The activity window and occurrence state are not checked;
+    ``late`` marks a payment that arrived after the window.
+    """
+    if method not in {PAYMENT_METHOD, "MANUAL"}:
+        raise ValueError(f"Unsupported payment record method: {method}")
+    activity_id = context.activity["activityId"]
+    occurrence_id = context.occurrence["occurrenceId"]
+    records = occurrence_records(tour_id, occurrence_id)
+    for existing in records:
+        if (
+            existing.get("riderId") == context.participant_id
+            and existing.get("activityId") == activity_id
+        ):
+            return PaymentCompletion(
+                items=[], after_commit=lambda: None, existing_record=existing
+            )
+
+    now = utc_now_iso()
+    record = EventActivityRecord(
+        occurrenceId=occurrence_id,
+        recordId=f"{context.participant_id}#{activity_id}#{now}",
+        eventId=context.event_definition["eventId"],
+        activityId=activity_id,
+        activityName=context.activity.get("name"),
+        riderId=context.participant_id,
+        scannedBy=recorded_by,
+        timestamp=now,
+        method=method,
+        syncedAt=now,
+        participantType=context.participant_type,
+        paymentOrderId=order["orderId"],
+        lateCompletion=True if late else None,
+    ).to_dict()
+
+    if context.participant_type == ParticipantScope.APPLICANT.value:
+        import applicant_events  # pylint: disable=import-outside-toplevel
+
+        items, after_commit, status_not_applied = applicant_events.payment_completion(
+            tour_id,
+            context.event_definition,
+            context.activity,
+            context.applicant,
+            record,
+        )
+        return PaymentCompletion(
+            items=items,
+            after_commit=after_commit,
+            record=record,
+            status_not_applied=status_not_applied,
+        )
+
+    def notify_rider() -> None:
+        _notify_tour_rider_record(
+            tour_id,
+            context.event_definition,
+            context.occurrence,
+            context.activity,
+            context.rider or {},
+            records,
+            record,
+            recorded_by,
+        )
+
+    return PaymentCompletion(
+        items=[applicant_service.record_put_op(tour_id, record)],
+        after_commit=notify_rider,
+        record=record,
+    )
 
 
 def cancel_record(
@@ -1883,7 +2268,13 @@ def cancel_record(
 def effect_record_cancel_error(
     tour_id: str, event_id: str, record: Dict[str, Any]
 ) -> Optional[Dict[str, Any]]:
-    """Records whose activity changed the participant cannot be cancelled."""
+    """Records made by a payment, or that changed the participant, cannot be cancelled."""
+    if record.get("paymentOrderId"):
+        return error_response(
+            "PAYMENT_RECORD_NOT_CANCELLABLE",
+            "This record was created by a payment and cannot be cancelled.",
+            status_code=409,
+        )
     event_definition = _get_event_definition(tour_id, event_id) or {}
     activity = _get_activity(event_definition, record.get("activityId")) or {}
     if (
@@ -2241,6 +2632,11 @@ def get_rider_progress(event: Dict[str, Any]) -> Dict[str, Any]:
             "status": item.get("outcome"),
             "method": item.get("method"),
             "timestamp": item.get("timestamp"),
+            **{
+                key: item[key]
+                for key in ("paymentOrderId", "lateCompletion")
+                if key in item
+            },
         }
         for item in items
         if not item.get("cancelledAt")
@@ -2453,6 +2849,9 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
                 "closesOn": window[1],
                 "windowOpen": event_schedule.is_within(today, window),
             }
+            payment = event_payments.bootstrap_payment(activity)
+            if payment:
+                state["payment"] = payment
             if activity.get("inputFields"):
                 state["enabledInputOptions"] = event_effects.enabled_input_options(
                     activity, _find_override(occurrence, activity.get("activityId"))

@@ -9,6 +9,7 @@ eligibility, input fields and activity windows.
 - ``decisionOptions``: SET_STATUS choices, each mapping to an applicant status.
 - ``eligibleStatuses``: applicant statuses that may record the activity.
 - ``inputFields``: a small schema of values captured with a record.
+- ``payment``: the activity is completed by paying (see ``event_payments``).
 
 The definition rules are validated here; the record-time behaviour lives in
 ``event_engine.record_activity`` (both scopes) and ``applicant_events``.
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional
 from applicant_service import ALL_STATUSES
 from models import ActivityEffect, InputFieldType, ParticipantScope
 from validation import PARTICIPANT_ID_PATTERN, ValidationError
+import event_payments
 import event_schedule
 
 APPLICANT_ONLY_EFFECTS = frozenset(
@@ -363,6 +365,14 @@ def normalise_activity_extensions(
         "opensOn": opens_on,
         "closesOn": closes_on,
         "notifyOnRecordRuleId": rule_id.strip() if isinstance(rule_id, str) else None,
+        "payment": event_payments.normalise_payment(
+            activity,
+            effect=effect,
+            scope=scope,
+            eligible=eligible,
+            input_fields=input_fields,
+            prefix=prefix,
+        ),
     }
 
 

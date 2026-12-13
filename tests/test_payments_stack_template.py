@@ -116,9 +116,13 @@ def test_payment_modes_are_restricted_per_environment():
     )
 
 
-def test_b2_routes_are_on_the_payment_apis():
+def test_routes_are_on_the_payment_apis():
     routes = {
-        (event["Properties"]["ApiId"], event["Properties"]["Method"], event["Properties"]["Path"])
+        (
+            event["Properties"]["ApiId"],
+            event["Properties"]["Method"],
+            event["Properties"]["Path"],
+        )
         for resource in PAYMENTS["Resources"].values()
         if resource["Type"] == "AWS::Serverless::Function"
         for event in resource["Properties"]["Events"].values()
@@ -131,6 +135,8 @@ def test_b2_routes_are_on_the_payment_apis():
         ("PaymentsMgmtApi", "GET", "/v1/payments/merchant"),
         ("PaymentsMgmtApi", "PUT", "/v1/payments/merchant"),
         ("PaymentsMgmtApi", "PUT", "/v1/tours/{tourId}/payments/enabled"),
+        ("PaymentsRiderApi", "POST", "/v1/payments/mock/simulate"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/mock/simulate"),
     }
 
 

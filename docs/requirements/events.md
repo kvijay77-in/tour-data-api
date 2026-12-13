@@ -25,8 +25,8 @@ This document is the source of truth for backend requirements for non-ride event
 
 See [Payments requirements](payments.md) for the full rules.
 
-- An activity on a `TOUR_RIDER` or `APPLICANT` event may require a payment: a fixed amount, a description and, on applicant events, an optional status to set on success. Payment is allowed on activities with no effect or with `CAPTURE_INPUT` (no per-option prices); each priced add-on is its own activity.
-- A payment-enabled activity is self-service; an explicit `false` on the event, occurrence or occurrence override still pauses it. The amount and the enablement are locked once the first payment order exists, and occurrence overrides cannot change them.
+- An activity on a `TOUR_RIDER` or `APPLICANT` event may require a payment: a fixed amount, a description and, on applicant events, an optional status to set on success. Payment is allowed on activities with no effect or with `CAPTURE_INPUT` (no per-option prices, required inputs or variant options, because paying collects none); each priced add-on is its own activity. The success status is never `REGISTERED` or `WITHDRAWN`.
+- A payment-enabled activity is self-service; an explicit `false` on the event, occurrence or occurrence override still pauses it. The amount and the enablement of an activity are locked once its first payment order exists, and occurrence overrides cannot change them.
 - A successful payment writes the completion record with method `PAYMENT`, and on applicant events the status change, in one transaction. Existing sequence and prerequisite rules then enable the next activities. A success after the activity window closed is accepted and flagged.
 - Riders cannot self-complete a payment activity (`409 PAYMENT_REQUIRED`); opt-out stays available when allowed. Staff cannot use the normal record action on it (`409 USE_OFFLINE_PAYMENT`); they record an offline payment, which is always allowed. Records created by a payment cannot be cancelled (`409 PAYMENT_RECORD_NOT_CANCELLABLE`).
 - Event dashboards and rider progress show the `PAYMENT` method; summary counts are unchanged.

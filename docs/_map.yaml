@@ -268,12 +268,25 @@ entries:
         heading: "Data model"
       - file: docs/design/payments.md
         heading: "Integration interface"
+      - file: docs/design/payments.md
+        heading: "Mock gateway"
       - file: docs/design/api-reference.md
         heading: "Payments"
       - file: docs/design/api-reference.md
         heading: "Payments Examples"
       - file: docs/design/architecture.md
         heading: "Payments stack"
+
+  - id: payments-event-engine
+    kind: api
+    code:
+      - "src/layers/common/event_payments.py"
+    docs:
+      - file: docs/design/events.md
+        heading: "Payment activities"
+      - file: docs/design/api-reference.md
+        heading: "Events"
+    note: "Payment data rules on events. Payment parts of event_engine.py and applicant_events.py are covered here too."
 
   # ---------------------------------------------------------------- events and hotels
   # "Events Examples" is ~7k tokens, too big as one candidate, so the event

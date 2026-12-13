@@ -13,6 +13,8 @@ from integration.port import GatewayPort
 from integration.secrets import MOCK_PROVIDER
 
 MOCK_MODE = "MOCK"
+# Payee shown in MOCK mode while no merchant name is saved.
+MOCK_PAYEE_NAME = "Cycling Tour (Mock)"
 # Provider name -> module with an ``Adapter`` class implementing ``GatewayPort``.
 ADAPTER_MODULES = {MOCK_PROVIDER: "gateway.mock.adapter"}
 

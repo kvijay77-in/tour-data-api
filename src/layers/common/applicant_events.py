@@ -15,7 +15,7 @@ left unused by a failed transaction is skipped.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
@@ -227,6 +227,104 @@ def _notify_after_commit(
         )
 
 
+def _own_application(
+    tour_id: str, profile_id: Optional[str]
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    applicant = applicant_service.get_applicant_by_profile(tour_id, profile_id or "")
+    if not applicant:
+        return None, error_response(
+            "APPLICATION_NOT_FOUND",
+            "You have not pre-registered for this tour.",
+            status_code=404,
+        )
+    return applicant, None
+
+
+def _status_eligibility_error(
+    activity: Dict[str, Any], applicant: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    if applicant.get("status") in applicant_service.eligible_statuses(activity):
+        return None
+    return error_response(
+        "PARTICIPANT_STATUS_NOT_ELIGIBLE",
+        "This activity is not available for the participant's current status "
+        f"({applicant_service.status_label(applicant.get('status'))}).",
+        status_code=403,
+        details={"status": applicant.get("status")},
+    )
+
+
+def check_self_record_applicant(
+    tour_id: str, activity: Dict[str, Any], profile_id: Optional[str]
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """The applicant rules of a rider self-record: ``(applicant, error)``."""
+    error = _tour_registration_error(id_sequence.get_tour(tour_id))
+    if error:
+        return None, error
+    applicant, error = _own_application(tour_id, profile_id)
+    if error:
+        return None, error
+    error = _status_eligibility_error(activity, applicant)
+    if error:
+        return None, error
+    return applicant, None
+
+
+def payment_completion(
+    tour_id: str,
+    event_definition: Dict[str, Any],
+    activity: Dict[str, Any],
+    applicant: Optional[Dict[str, Any]],
+    record: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], Callable[[], None], bool]:
+    """Transaction items of a paid applicant activity.
+
+    Adds ``statusBefore``/``statusAfter`` to ``record`` and returns
+    ``(items, after_commit, status_not_applied)``. The status changes only when
+    the transition table still allows it.
+    """
+    actor = record["scannedBy"]
+    target = (activity.get("payment") or {}).get("onSuccessStatus")
+    current = (applicant or {}).get("status")
+    applies = bool(target) and applicant_service.can_transition(current or "", target)
+    updated = applicant
+    if current:
+        record["statusBefore"] = current
+    if applies:
+        record["statusAfter"] = target
+        updated = applicant_service.with_status(
+            applicant,
+            target,
+            actor,
+            record["method"],
+            {key: record[key] for key in ("eventId", "activityId", "recordId")},
+            record["timestamp"],
+        )
+    items = [applicant_service.record_put_op(tour_id, record)]
+    if applies:
+        items.append(
+            applicant_service.applicant_put_op(
+                tour_id, updated, applicant.get("updatedAt")
+            )
+        )
+        items.append(applicant_service.rider_tours_put_op(tour_id, updated))
+
+    def after_commit() -> None:
+        if not updated:
+            return
+        _notify_after_commit(
+            id_sequence.get_tour(tour_id) or {"tourId": tour_id},
+            event_definition,
+            activity,
+            updated,
+            event_effects.effect_of(activity),
+            applies,
+            actor,
+        )
+
+    return items, after_commit, bool(target) and not applies
+
+
 def record_applicant_activity(  # pylint: disable=too-many-arguments,too-many-locals
     event: Dict[str, Any],
     *,
@@ -289,15 +387,9 @@ def record_applicant_activity(  # pylint: disable=too-many-arguments,too-many-lo
             )
     else:
         if self_service:
-            applicant = applicant_service.get_applicant_by_profile(
-                tour_id, caller_profile_id or ""
-            )
-            if not applicant:
-                return error_response(
-                    "APPLICATION_NOT_FOUND",
-                    "You have not pre-registered for this tour.",
-                    status_code=404,
-                )
+            applicant, application_error = _own_application(tour_id, caller_profile_id)
+            if application_error:
+                return application_error
         else:
             if not participant_id:
                 return _bad_request("participantId is required.", "participantId")
@@ -306,14 +398,9 @@ def record_applicant_activity(  # pylint: disable=too-many-arguments,too-many-lo
                 return error_response(
                     "PARTICIPANT_NOT_FOUND", "Participant not found.", status_code=404
                 )
-        if applicant.get("status") not in applicant_service.eligible_statuses(activity):
-            return error_response(
-                "PARTICIPANT_STATUS_NOT_ELIGIBLE",
-                "This activity is not available for the participant's current status "
-                f"({applicant_service.status_label(applicant.get('status'))}).",
-                status_code=403,
-                details={"status": applicant.get("status")},
-            )
+        status_error = _status_eligibility_error(activity, applicant)
+        if status_error:
+            return status_error
         profile_id = applicant["profileId"]
 
     status_before = applicant.get("status") if applicant else None

@@ -8,7 +8,6 @@ Metadata:
     config:
       ignore_checks:
         - W2001  # Some parameters are used only by resources added in later payment phases
-        - W8001  # MockAllowed is used by the mock simulate functions
 
 Globals:
   Function:
@@ -32,6 +31,7 @@ Globals:
         MGMT_NOTIFICATION_TABLE: !Ref MgmtNotificationTableName
         RIDER_PUSH_DEVICE_TABLE: !Ref RiderPushDeviceTableName
         MGMT_PUSH_DEVICE_TABLE: !Ref MgmtPushDeviceTableName
+        PAYMENT_LOOKUP_TABLE: !Ref PaymentLookupTable
         # The parent stack name, so tour table names match the ones the main stack provisions.
         STACK_NAME: !Ref ParentStackName
         SUBSCRIPTION_ID: !Ref SubscriptionId
@@ -576,6 +576,103 @@ Resources:
             ApiId: !Ref PaymentsMgmtApi
             Path: /v1/tours/{tourId}/payments/enabled
             Method: PUT
+
+  # Mock gateway only: drives a test payment (dev and test). The callback API's URL
+  # (PAYMENT_CALLBACK_BASE_URL) is added with that API.
+
+  MockSimulateRiderFunction:
+    Type: AWS::Serverless::Function
+    Condition: MockAllowed
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: mock_simulate.rider_handler
+      Description: Drive a mock payment outcome for the rider's own order
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # The caller's profile, to check the order is theirs.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderCognitoUserTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['MOCK#*']
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # Signs the mock callback.
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ParentStackName}/payments/mock/callback-secret'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsRiderApi
+            Path: /v1/payments/mock/simulate
+            Method: POST
+
+  MockSimulateMgmtFunction:
+    Type: AWS::Serverless::Function
+    Condition: MockAllowed
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: mock_simulate.mgmt_handler
+      Description: Drive a mock payment outcome
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['MOCK#*']
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # Signs the mock callback.
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ParentStackName}/payments/mock/callback-secret'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/mock/simulate
+            Method: POST
 
 Outputs:
   PaymentsLayerArn:

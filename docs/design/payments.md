@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage) and the [integration interface](#integration-interface). There is no gateway adapter yet, so nothing takes a payment. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway) and the [Event Engine changes](events.md#payment-activities). There are no order APIs or callback API yet, so nothing takes a payment. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -57,11 +57,11 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 | Store | Keys and indexes | Content |
 |---|---|---|
 | `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. The guard allows one order per participant, activity and occurrence |
-| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#` mock state (30 days) |
+| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
 | `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive) |
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
-| `Event-{tourId}` | Activity `payment` block; definition `paymentLockedAt` | Payment configuration; locked by the first order |
+| `Event-{tourId}` | Activity `payment` block; definition `paymentLockedAt`, `paymentLockedActivityIds` | Payment configuration; an activity is locked by its first order |
 | `EventActivityLogs-{tourId}` | `method` `PAYMENT` or `MANUAL`, `paymentOrderId`, `lateCompletion` | Records written by a payment |
 | SSM SecureString `/<stack>/payments/<provider>/<name>` | `api-key-id`, `api-key-secret`, `callback-secret`, `callback-secret-previous` | Credentials (mock: `callback-secret` only) |
 | Payments data bucket `<stack>-payments-data-<account>` | `bank-uploads/<uploadId>.csv`, `settlement-reports/<provider>/<date>.json` | Private, encrypted, 8-year lifecycle |
@@ -112,6 +112,8 @@ The `Payment-{tourId}` records are defined in `foundation/models.py`. The indexe
 | `get_payment_merchant`, `put_payment_merchant` | `GET`/`PUT /v1/payments/merchant` | Mgmt | `PAYMENT_MANAGE` |
 | `set_tour_payments_enabled` | `PUT /v1/tours/{tourId}/payments/enabled` | Mgmt | `PAYMENT_MANAGE` |
 
+The [mock gateway](#mock-gateway) has its own handler, `mock_simulate`.
+
 - **Storage:** `AppConfig` items `PAYMENT/SETTINGS` and `PAYMENT/MERCHANT` hold the values in `config`, with `version`, `updatedAt`, `updatedBy` and the last 20 previous values in `history[]`. A save is conditional on the version it was built from.
 - **Audit:** every change writes a `payment_audit` log line with the actor and the names of the changed fields, never their values.
 - **Privacy:** `GET /v1/config` never returns the `PAYMENT` or `BANK_CSV_FORMAT` types. Function roles read and write only the `PAYMENT` partition of `AppConfig`.
@@ -160,6 +162,61 @@ flowchart TD
     V -- no --> E401[401 PAYMENT_SIGNATURE_INVALID]
     V -- yes --> N[normalised events<br/>for Foundation]
 ```
+
+## Mock gateway
+
+`gateway/mock` is the provider of `MOCK` mode (dev and test). It refuses to load when the environment is `prod`, in addition to the registry's check.
+
+| Module (`gateway/mock/`) | Holds |
+|---|---|
+| `adapter` | `GatewayPort`: sessions, status queries, refunds, settlements, callback verification |
+| `scenarios` | The outcomes a tester can choose |
+| `simulate` | Applies an outcome and posts the signed callback |
+| `state` | The mock's own records in `PaymentLookup` |
+| `events`, `wire`, `config` | Events built from the records; callback body and signature headers; `mock` and `sessionTtlMinutes` settings |
+
+**Records.** `MOCK#<providerOrderRef>` is a payment, `MOCKREFUND#<providerRefundRef>` a refund. A record that moves money is also in `PendingIndex` with `pendingShard` `MOCKDAY#<date in IST>` and `nextCheckAt` the time it succeeds. These shards belong to the mock; the status poller's work items use their own.
+
+**Session.** `providerOrderRef` is `mock_ord_<attempt ID suffix>`. The payload has `mockSessionId`, `providerOrderRef`, `amountPaise`, `payeeName` and `upiIntentUri`. The URI is informational; nothing opens it.
+
+**Outcomes** of `POST /v1/payments/mock/simulate`:
+
+| Outcome | Payment state | Callbacks, in order |
+|---|---|---|
+| `SUCCESS` | `SUCCESS` | success |
+| `FAILURE` | `FAILED` (`DECLINED`) | failed |
+| `CANCEL` | `FAILED` (`USER_CANCELLED`) | failed |
+| `TIMEOUT` | `EXPIRED` (`TIMEOUT`) | expired |
+| `PENDING` | `PENDING`, then `SUCCESS` after `mock.refundDelaySeconds` | none; the status poller finds it |
+| `DROP_CALLBACK` | `SUCCESS` | none |
+| `DUPLICATE_SUCCESS` | `SUCCESS` | the same success twice |
+| `LATE_SUCCESS` | `SUCCESS` | expired, then success |
+| `REVERSAL` | `SUCCESS` | success, then a reversal |
+| `REFUND_FAIL` | unchanged; a later gateway refund of the payment fails | none |
+
+An event ID is built from the reference and the status, so a repeated change is recognised as a replay.
+
+**Refunds** are `PENDING` for `mock.refundDelaySeconds`, then `SUCCESS` (or `FAILED` after `REFUND_FAIL`). Every `refund` call is a new provider refund. There is no refund callback.
+
+**Settlements.** `fetch_settlements(date)` returns one settlement, `mock_stl_<yyyymmdd>` with a 12-digit UTR, of the payments and refunds that succeeded the day before (IST), or none. A payment line carries `feeBps` of the amount as fee and `taxBps` of the fee as tax, each rounded half up to a paisa; a refund line is negative and has no fee. The same date gives the same settlement again.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Rider or management app
+    participant S as mock_simulate
+    participant M as gateway.mock
+    participant CB as PaymentCallbackApi
+    App->>S: simulate { tourId, orderId, attemptId, outcome }
+    S->>S: permission, own order (rider), mock attempt
+    S->>M: apply outcome to MOCK# record
+    opt the outcome has callbacks
+        M->>CB: signed callback over HTTPS
+    end
+    S-->>App: 202
+```
+
+The callback URL comes from `PAYMENT_CALLBACK_BASE_URL`, which is set when the callback API is added (phase B7). Until then, an outcome that needs a callback is `503 PAYMENT_PROVIDER_NOT_CONFIGURED` and changes nothing.
 
 ## State machines
 
@@ -253,8 +310,7 @@ If the callback does not arrive, the status poller queries the provider and appl
 
 | Section | Phase |
 |---|---|
-| Event Engine changes and the completion bridge | B5, B7 |
-| Mock gateway | B4 |
+| Completion bridge (the Event Engine side is in [Events](events.md#payment-activities)) | B7 |
 | Callback processing sequence | B7 |
 | Offline payment and refund sequences | B8, B9 |
 | Exceptions | B9 |

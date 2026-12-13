@@ -26,13 +26,13 @@ This document is the source of truth for backend requirements for the Payment fe
 ## Activity payments
 
 - Payment is configured per activity on `TOUR_RIDER` and `APPLICANT` events: enabled, a fixed amount, a description and, on applicant events only, an optional status to set on success.
-- The amount must be at least ₹1 and at most a configured maximum. It can be changed until the first payment order for the activity exists; after that the amount and the enablement are locked. Occurrence overrides cannot change payment settings.
-- Payment can be set on activities without an effect or with `CAPTURE_INPUT` (inputs without per-option prices). Each priced add-on is its own activity. Optional activities may allow opt-out; an opted-out activity is not payable.
+- The amount must be at least ₹1 and at most a configured maximum. It can be changed until the first payment order for the activity exists; after that the amount and the enablement of that activity are locked (other activities of the event are not). Occurrence overrides cannot change payment settings.
+- Payment can be set on activities without an effect or with `CAPTURE_INPUT` (inputs without per-option prices). Because paying collects no inputs or variant, a payment activity cannot have required inputs or variant options. Each priced add-on is its own activity. Optional activities may allow opt-out; an opted-out activity is not payable.
 - A payment-enabled activity is self-service. An explicit `false` on the event, occurrence or occurrence override still pauses it (gate model).
 - One payment is allowed per participant per activity per occurrence.
 - Before an order is created, all existing self-record rules must pass: occurrence `ACTIVE`, activity window open, event registration, eligibility, prerequisites, sequence and duplicates.
 - A successful payment writes the activity's completion record (method `PAYMENT`). The existing sequence and prerequisite rules then enable the next activities; there is no new auto-advance logic.
-- On applicant events, a success may also change the applicant's status (for example `CONFIRMED` → `TOUR_FEE_PAID`). The status transition table is still enforced. When the status can no longer change, the payment and the activity record are kept, the status is left as it is, and an exception is raised for the organizers.
+- On applicant events, a success may also change the applicant's status (for example `CONFIRMED` → `TOUR_FEE_PAID`). The status transition table is still enforced, and a payment can never set `REGISTERED` (that needs a Rider ID) or `WITHDRAWN`. When the status can no longer change, the payment and the activity record are kept, the status is left as it is, and an exception is raised for the organizers.
 - The activity record, the order update and any status change must be written in one transaction.
 - A success that arrives after the activity window closed is accepted and flagged as a late completion.
 - Riders cannot mark a payment activity complete without paying. Staff cannot use the normal record action on it; they record an offline payment instead.

@@ -174,7 +174,11 @@ Lambda layers are mounted flat at `/opt/python`, so layer modules are imported b
 pytest tests/test_payments_*.py -v
 ```
 
-`test_payments_layer_packaging.py` needs the layer requirements installed (`make install-dev`). Settings, merchant and credential-status tests run against moto (`AppConfig`, `TourMaster` and SSM). Configuration is cached for 60 seconds, so tests call `foundation.settings.clear_cache()`. Secrets are cached for 5 minutes (`integration.secrets.clear_cache()`). Until a test needs the real mock adapter, it puts a fake `gateway.mock.adapter` module in `sys.modules`.
+`test_payments_layer_packaging.py` needs the layer requirements installed (`make install-dev`). Settings, merchant and credential-status tests run against moto (`AppConfig`, `TourMaster` and SSM). Configuration is cached for 60 seconds, so tests call `foundation.settings.clear_cache()`. Secrets are cached for 5 minutes (`integration.secrets.clear_cache()`). `test_payments_integration.py` puts a fake `gateway.mock.adapter` module in `sys.modules`; `test_payments_mock_gateway.py` uses the real one, with moto for `PaymentLookup` and a stubbed `urlopen` for callbacks.
+
+### Driving the Mock Gateway
+
+In dev and test, `POST /v1/payments/mock/simulate` on either payments API decides how a mock payment ends; the outcomes are listed under [Mock gateway](../design/payments.md#mock-gateway). It needs an existing order and `mock` attempt, so it is usable once the order and callback APIs are built (phases B6 and B7).
 
 ### Run Specific Tests
 

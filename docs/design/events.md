@@ -1,5 +1,5 @@
 # Events and hotel logistics
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 The backend event engine extends ride check-ins to non-ride tour activities. It is configuration-driven: event and activity labels, ordering, scan types, optional variants, prerequisites, and occurrence-specific adjustments are data rather than hard-coded workflow branches.
 
@@ -34,6 +34,38 @@ An event definition is stored in `Event-{tourId}`. Its ordered activities are em
 The `/v1/tours/{tourId}/events/bootstrap` endpoint supplies event-related data for client startup. This is a data-loading API and does not describe an offline capability in either client app. It returns occurrences whose `endDate` is today or later, with each activity's effective window (`opensOn`, `closesOn`, `windowOpen`). A rider with no `TourRider` row (an applicant) receives only `APPLICANT` events and no baggage or hotel data.
 
 When an `APPLICANT` occurrence starts, completes or is cancelled, `TourMaster.registrationOpen` and `registrationEventId` are recomputed; `GET /v1/tours/registration-open` lists tours in `OPEN` status that are open for registration.
+
+## Payment activities
+
+An activity with `payment.enabled` is completed by paying ([requirements](../requirements/payments.md), field rules in the [API reference](api-reference.md#payment-activities)). The common layer holds only the payment **data** and rules (`event_payments.py`); it never imports the payments layer.
+
+- **Definition:** allowed with effect `NONE` or `CAPTURE_INPUT`, without required inputs, variant options or per-option prices, because paying collects none of them. `onSuccessStatus` (applicant events) is never `REGISTERED` (needs a Rider ID) or `WITHDRAWN` (its own decision).
+- **Gate model:** enabling payment stores the activity's `selfServiceAllowed = true`. An explicit `false` on the event, occurrence or override still pauses it. The event flag defaults to `false`, so set it to `true` on events with payments.
+- **Lock:** per activity. The first order of an activity adds it to `paymentLockedActivityIds` (and sets `paymentLockedAt` once). Its `payment` block then cannot change and it cannot be removed; other activities stay editable. The definition update is written only if the lock list is still the one it read, so a concurrent order is never overwritten. Occurrence overrides never carry payment fields.
+- **Records:** riders cannot complete it without paying (`PAYMENT_REQUIRED`) but may opt out when allowed; staff use an offline payment instead of the record action (`USE_OFFLINE_PAYMENT`). It is never repeatable.
+- **Cancel:** a record with `paymentOrderId` cannot be cancelled by staff or riders.
+- **Bootstrap:** each occurrence's entry for the activity adds `payment: { amountPaise, description }`.
+- **Dashboards and progress:** records show `method` `PAYMENT` (offline `MANUAL`), `paymentOrderId` and possibly `lateCompletion`; counts are unchanged.
+
+```mermaid
+flowchart TD
+    B[Bootstrap: activity has payment] --> S{Payments on for<br/>the platform and tour?}
+    S -- no --> DESK[Show amount:<br/>pay at the organizer's desk]
+    S -- yes --> C{selfServiceAllowed, windowOpen,<br/>eligible, not yet recorded?}
+    C -- no --> HIDE[No Pay action]
+    C -- yes --> O{Order in payments/me}
+    O -- PAID or IN_PROGRESS --> STATUS[Show payment status]
+    O -- none or OPEN --> PAY[Show Pay]
+    PAY --> CHECK[Server repeats every check<br/>when the order is created]
+```
+
+### Interface for the payments layer
+
+| Function (`event_engine`) | Used for |
+|---|---|
+| `check_self_record_eligibility` | Before an order: the rider self-record checks (occurrence, window, gate, registration or applicant status, prerequisites, sequence, duplicates) with no writes. Returns the context or the same error a self-record returns |
+| `load_payment_record_context` | After the money is taken: loads the activity and participant with no checks |
+| `build_payment_completion_items` | Returns the transaction items (record, and the applicant status change when the transition is still allowed), the notifications to send after commit, `status_not_applied`, or the record that already completes the activity |
 
 ## Authorization
 

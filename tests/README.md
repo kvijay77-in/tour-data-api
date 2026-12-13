@@ -69,6 +69,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_config_api.py` | Shared configuration read API |
 | `test_seed_app_config_profile.py` | Profile configuration seed behavior |
 | `test_event_engine_apis.py` | Events, registration, Rider self-records, dates and windows, hotel, and tour-user APIs |
+| `test_event_engine_payments.py` | Payment activities: definition rules, lock, record and cancel rules, eligibility dry run, completion items |
 | `test_applicant_workflow.py` | Tour registration: applicant lifecycle, effects, transactions, ID allocation, applicant APIs, bootstrap |
 | `test_id_sequence.py` | ID sequence formats, overrides, locking, exhaustion, and manual Rider IDs |
 | `test_personal_code_admin.py` | ADMINISTRATOR personal-code search and update |
@@ -83,6 +84,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit |
 | `test_payments_settings.py` | Payment settings, switch and cache, merchant validation, credential status, per-tour enable, and their APIs |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
+| `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |
 | `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |
 | `test_seed_payment_secrets.py` | Mock gateway secret: created once, never printed, refused for prod |
 

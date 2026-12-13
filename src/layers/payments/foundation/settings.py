@@ -20,7 +20,7 @@ from validation import ValidationError, validate_email
 from foundation import audit
 from foundation.defaults import SETTINGS_DEFAULTS, default_mode
 from foundation.errors import PaymentError
-from integration.registry import allowed_modes, provider_for_mode
+from integration.registry import MOCK_PAYEE_NAME, allowed_modes, provider_for_mode
 from integration.secrets import credential_status
 
 SETTINGS_ID = "SETTINGS"
@@ -28,7 +28,6 @@ MERCHANT_ID = "MERCHANT"
 CACHE_SECONDS = 60
 # Keeps numbers far inside DynamoDB's precision.
 MAX_NUMBER = 10**12
-MOCK_PAYEE_NAME = "Cycling Tour (Mock)"
 
 MERCHANT_FIELDS = (
     "merchantId",

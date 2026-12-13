@@ -697,6 +697,7 @@ class EventDefinition:
     startDate: Optional[str] = None
     endDate: Optional[str] = None
     paymentLockedAt: Optional[str] = None
+    paymentLockedActivityIds: Optional[List[str]] = None
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)
     updatedBy: Optional[str] = None

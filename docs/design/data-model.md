@@ -75,7 +75,7 @@ erDiagram
 
 `ORDER`, `ATTEMPT`, `REFUND`, `REVERSAL`, `TIMELINE` and `GUARD` are items of `Payment-{tourId}`; `LOOKUP` and `RECONCILIATION` are the shared tables above.
 
-Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt`; activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The later payment phases that change the Event Engine write them.
+Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt` and `paymentLockedActivityIds` (activities with an order, whose `payment` block can no longer change); activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The order and completion phases write the lock and record fields.
 
 ## Provisioning and lifecycle
 
