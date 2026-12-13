@@ -20,6 +20,7 @@ from validation import ValidationError, validate_email
 from foundation import audit
 from foundation.defaults import SETTINGS_DEFAULTS, default_mode
 from foundation.errors import PaymentError
+from integration.registry import allowed_modes, provider_for_mode
 from integration.secrets import credential_status
 
 SETTINGS_ID = "SETTINGS"
@@ -84,12 +85,6 @@ def _current_item(config_id: str) -> Optional[Dict[str, Any]]:
         Key=_key(config_id), ConsistentRead=True
     )
     return response.get("Item")
-
-
-def allowed_modes() -> list:
-    """Gateway modes this environment may use. Empty (nothing allowed) when unset."""
-    raw = os.environ.get("PAYMENT_ALLOWED_MODES", "")
-    return [mode.strip() for mode in raw.split(",") if mode.strip()]
 
 
 def _settings_from(item: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -281,7 +276,7 @@ def validate_merchant_update(body: Dict[str, Any]) -> None:
 def _merchant_view(item: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     merchant = _plain((item or {}).get("config", {}))
     mode = get_settings()["mode"]
-    provider = "mock" if mode == "MOCK" else merchant.get("provider")
+    provider = provider_for_mode(mode, merchant.get("provider"))
     return {
         **{field: merchant.get(field) for field in MERCHANT_FIELDS},
         "updatedAt": (item or {}).get("updatedAt"),

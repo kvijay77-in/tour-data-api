@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, and the [setup APIs](#setup-apis-and-configuration-storage). Nothing takes a payment yet. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage) and the [integration interface](#integration-interface). There is no gateway adapter yet, so nothing takes a payment. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -115,8 +115,51 @@ The `Payment-{tourId}` records are defined in `foundation/models.py`. The indexe
 - **Storage:** `AppConfig` items `PAYMENT/SETTINGS` and `PAYMENT/MERCHANT` hold the values in `config`, with `version`, `updatedAt`, `updatedBy` and the last 20 previous values in `history[]`. A save is conditional on the version it was built from.
 - **Audit:** every change writes a `payment_audit` log line with the actor and the names of the changed fields, never their values.
 - **Privacy:** `GET /v1/config` never returns the `PAYMENT` or `BANK_CSV_FORMAT` types. Function roles read and write only the `PAYMENT` partition of `AppConfig`.
-- **Credential status:** `integration/secrets.py` lists parameter names with `ssm:DescribeParameters` and never reads a value. The provider is `mock` in `MOCK` mode, otherwise the merchant's `provider`; `mock` needs `callback-secret`, a real provider `api-key-id`, `api-key-secret` and `callback-secret`.
+- **Credential status:** `credential_status()` in `integration/secrets.py` lists parameter names with `ssm:DescribeParameters` and never reads a value. The provider is `mock` in `MOCK` mode, otherwise the merchant's `provider`; `mock` needs `callback-secret`, a real provider `api-key-id`, `api-key-secret` and `callback-secret`.
 - **Mock secret:** `scripts/seed_payment_secrets.py` creates it once in dev and test and never prints or overwrites it.
+
+## Integration interface
+
+`foundation` reaches a gateway only through `integration`.
+
+| Module (`integration/`) | Holds |
+|---|---|
+| `port` | `GatewayPort`: `create_session`, `query_payment`, `refund`, `query_refund`, `fetch_settlements`, `verify_and_parse_callback`, `credential_names`. Orders, attempts, refunds and merchant details are passed as their stored records |
+| `models` | Frozen records an adapter returns: session, payment, refund and reversal events, settlement and its lines |
+| `registry` | `adapter_for(provider)` for stored attempts and callbacks; `adapter_for_mode(mode, merchant_provider)` for new payments; the allowed modes |
+| `secrets` | `get_secret`, `callback_secrets`, `credential_status` |
+| `callbacks` | `verify_and_parse` and the HMAC signature check |
+| `errors` | `PaymentError` and the provider and signature errors |
+
+**Provider selection**
+
+- Adapters are imported on first use. A provider is registered in `ADAPTER_MODULES`; its module has an `Adapter` class.
+- `mock` is available only when `MOCK` is an allowed mode and the environment is not `prod`. An unset environment counts as `prod`.
+- `MOCK` mode uses `mock`. `SANDBOX` and `LIVE` use the merchant's `provider`, which the caller passes in; `mock` is not accepted there.
+- A callback for an unavailable provider is `404 PAYMENT_PROVIDER_UNKNOWN`. A new payment without a usable adapter is `503 PAYMENT_PROVIDER_NOT_CONFIGURED`.
+
+**Normalised values**
+
+- Payment status `SUCCESS`, `FAILED`, `PENDING`, `EXPIRED`; refund status `SUCCESS`, `FAILED`, `PENDING`. An unknown status is rejected.
+- Failure codes `USER_CANCELLED`, `DECLINED`, `INSUFFICIENT_FUNDS`, `TIMEOUT`, `RISK_REJECTED`, `GATEWAY_ERROR`, `UNKNOWN`. Any other code becomes `UNKNOWN`.
+- Amounts are integers in paise; settlement amounts may be negative (refunds).
+
+**Secrets and callback verification**
+
+- `get_secret` decrypts an SSM parameter and caches the value, or its absence, for 5 minutes, so a replaced secret is picked up without a redeploy. `callback_secrets` returns `callback-secret` and, during a rotation, `callback-secret-previous`.
+- `verify_signature` checks the hex HMAC-SHA256 of `<timestamp>.<raw body>` with a constant-time compare; the timestamp (epoch seconds) may differ by at most 5 minutes. A provider with another scheme does its own check in its adapter.
+- An adapter verifies before it reads the body. Header names are lower-cased for it.
+
+```mermaid
+flowchart TD
+    CB[callbacks.verify_and_parse<br/>provider, headers, raw body] --> R{adapter registered<br/>and allowed?}
+    R -- no --> E404[404 PAYMENT_PROVIDER_UNKNOWN]
+    R -- yes --> S{signing secret<br/>stored?}
+    S -- no --> E503[503 PAYMENT_PROVIDER_NOT_CONFIGURED]
+    S -- yes --> V{signature and<br/>timestamp valid?}
+    V -- no --> E401[401 PAYMENT_SIGNATURE_INVALID]
+    V -- yes --> N[normalised events<br/>for Foundation]
+```
 
 ## State machines
 
@@ -211,7 +254,7 @@ If the callback does not arrive, the status poller queries the provider and appl
 | Section | Phase |
 |---|---|
 | Event Engine changes and the completion bridge | B5, B7 |
-| Integration interface and mock gateway | B3, B4 |
+| Mock gateway | B4 |
 | Callback processing sequence | B7 |
 | Offline payment and refund sequences | B8, B9 |
 | Exceptions | B9 |

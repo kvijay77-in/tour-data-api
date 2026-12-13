@@ -174,7 +174,7 @@ Lambda layers are mounted flat at `/opt/python`, so layer modules are imported b
 pytest tests/test_payments_*.py -v
 ```
 
-`test_payments_layer_packaging.py` needs the layer requirements installed (`make install-dev`). Settings, merchant and credential-status tests run against moto (`AppConfig`, `TourMaster` and SSM). Configuration is cached for 60 seconds, so tests call `foundation.settings.clear_cache()`.
+`test_payments_layer_packaging.py` needs the layer requirements installed (`make install-dev`). Settings, merchant and credential-status tests run against moto (`AppConfig`, `TourMaster` and SSM). Configuration is cached for 60 seconds, so tests call `foundation.settings.clear_cache()`. Secrets are cached for 5 minutes (`integration.secrets.clear_cache()`). Until a test needs the real mock adapter, it puts a fake `gateway.mock.adapter` module in `sys.modules`.
 
 ### Run Specific Tests
 

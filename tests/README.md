@@ -83,6 +83,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit |
 | `test_payments_settings.py` | Payment settings, switch and cache, merchant validation, credential status, per-tour enable, and their APIs |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
+| `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |
 | `test_seed_payment_secrets.py` | Mock gateway secret: created once, never printed, refused for prod |
 
 Shared fixtures are in `conftest.py`; reusable test data is in `fixtures/mock_data.py`. AWS interactions in tests use moto's `mock_aws` context.

@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional
 
 from models import utc_now_iso
 
+from integration.models import ReversalStatus, ReversalType
+
 
 class OrderPurpose(str, Enum):
     """What an order pays for."""
@@ -80,22 +82,6 @@ class RefundMode(str, Enum):
 
     GATEWAY = "GATEWAY"
     OUTSIDE_GATEWAY = "OUTSIDE_GATEWAY"
-
-
-class ReversalType(str, Enum):
-    """Money taken back without a refund."""
-
-    REVERSAL = "REVERSAL"
-    DISPUTE = "DISPUTE"
-
-
-class ReversalStatus(str, Enum):
-    """Reversal or dispute outcome."""
-
-    OPEN = "OPEN"
-    WON = "WON"
-    LOST = "LOST"
-    REVERSED = "REVERSED"
 
 
 def _item(record: Any, sk: str) -> Dict[str, Any]:
