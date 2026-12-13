@@ -88,6 +88,8 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_event_bridge.py` | Completion bridge: record and applicant status in one transaction, duplicates, overpayments, late and unapplied cases, failures, concurrent changes, notifications |
 | `test_payments_offline_requests.py` | Offline payments (record rules, late flag, online attempt in progress, idempotency) and payment requests (validation, repeats, expiry watch, cancel) |
 | `test_payments_mgmt_reads.py` | Management summary, order list filters, search and paging, order details and CSV export |
+| `test_payments_refunds.py` | Gateway and outside refunds (amount and mode rules, failure, retry, concurrency, idempotency), bank reversals and disputes |
+| `test_payments_exceptions.py` | Exceptions raised once, listed with unmatched bank lines by permission, filtered, paged and resolved |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |
 | `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |

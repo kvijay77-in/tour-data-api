@@ -211,7 +211,18 @@ def test_an_unusable_result_is_acknowledged_and_not_remembered(gateway, changes)
         GatewayReversalEvent("e2", "rev", "ord", "REVERSAL", "REVERSED", 100, STAMP),
     ],
 )
-def test_refunds_and_reversals_are_not_dropped(gateway, event):
+def test_a_refund_or_reversal_of_an_unknown_reference_is_not_remembered(gateway, event):
+    assert _post(wire.encode(event)) == (200, {})
+    assert not _lookup(gateway, "CBEVT#")
+
+
+def test_a_reversal_before_its_success_is_sent_again(gateway):
+    order_id = _pending()
+    ref = _attempt(gateway, order_id)["providerOrderRef"]
+    event = GatewayReversalEvent(
+        "e3", "rev", ref, "REVERSAL", "REVERSED", 150000, STAMP
+    )
+
     assert _post(wire.encode(event)) == (500, "INTERNAL_ERROR")
     assert not _lookup(gateway, "CBEVT#")
 
@@ -247,6 +258,7 @@ def _delivered(monkeypatch):
         ("FAILURE", 1, "OPEN", "FAILED"),
         ("CANCEL", 1, "OPEN", "FAILED"),
         ("TIMEOUT", 1, "OPEN", "EXPIRED"),
+        ("REVERSAL", 2, "REVERSED", "REVERSED"),
     ],
 )
 def test_the_mock_outcomes_arrive_through_the_endpoint(
@@ -261,6 +273,7 @@ def test_the_mock_outcomes_arrive_through_the_endpoint(
     assert (order["status"], order.get("flags")) == (order_status, [])
     assert _attempt(gateway, order_id)["attemptStatus"] == attempt_status
     records = gateway.Table(f"test-stack-EventActivityLogs-{TOUR}").scan()["Items"]
-    assert len(records) == (1 if order_status == "PAID" else 0)
+    # A reversal leaves the activity record.
+    assert len(records) == (0 if order_status == "OPEN" else 1)
     if order_status == "OPEN":
         assert retry(order_id)[0] == 201

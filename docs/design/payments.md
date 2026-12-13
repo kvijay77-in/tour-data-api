@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests) and the [management reads](#management-reads). There is no status poller or refund yet; an online payment completes through its callback. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes) and the [exceptions list](#exceptions). There is no status poller yet: an online payment completes through its callback, and a gateway refund stays `PENDING` until the provider sends a refund callback (the mock sends none). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -57,8 +57,8 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 | Store | Keys and indexes | Content |
 |---|---|---|
 | `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>` or `GUARD#REQUEST#<hash>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. A guard allows one order per participant, activity and occurrence, and one per participant of a repeated request |
-| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#ATTEMPT#` and `WATCH#EXPIRY#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
-| `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive) |
+| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#ATTEMPT#`, `WATCH#REFUND#` and `WATCH#EXPIRY#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
+| `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive). Unmatched bank lines have `gsi1pk` `BANK_LINE#UNMATCHED` |
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
 | `Event-{tourId}` | Activity `payment` block; definition `paymentLockedAt`, `paymentLockedActivityIds` | Payment configuration; an activity is locked by its first order |
@@ -79,7 +79,7 @@ erDiagram
 
 Identifiers (`ord_`, `att_`, `rfd_`, `exc_`, `upl_`, `stl_`) are time-ordered and ULID-like, generated with the standard library.
 
-The `Payment-{tourId}` records are defined in `foundation/models.py`. The indexes must hold orders only, so attempts, refunds and reversals store their status as `attemptStatus`, `refundStatus` and `reversalStatus`.
+The `Payment-{tourId}` records are defined in `foundation/models.py`. The indexes must hold orders only, so attempts, refunds and reversals store their status as `attemptStatus`, `refundStatus` and `reversalStatus`. The order also holds `paidAttemptId` (the attempt that made it `PAID`) and `refundSeq` (a counter of its refund requests); neither is returned by an API.
 
 ### Configuration
 
@@ -216,7 +216,7 @@ sequenceDiagram
     S-->>App: 202
 ```
 
-The callback URL comes from `PAYMENT_CALLBACK_BASE_URL`, the base URL of `PaymentCallbackApi`. The second callback of `REVERSAL` is refused until reversals are applied, so that outcome answers `502` after the payment has succeeded.
+The callback URL comes from `PAYMENT_CALLBACK_BASE_URL`, the base URL of `PaymentCallbackApi`.
 
 ## State machines
 
@@ -273,11 +273,13 @@ stateDiagram-v2
     REQUESTED --> PENDING
     PENDING --> SUCCESS
     PENDING --> FAILED
-    FAILED --> PENDING: retry
+    REQUESTED --> FAILED: provider call failed
+    FAILED --> REQUESTED: retry
+    FAILED --> SUCCESS: late success
     [*] --> SUCCESS: outside the gateway
 ```
 
-A refund belongs to one successful attempt; `refundedPaise` changes only on `SUCCESS`. A refund never changes the activity record or the applicant status. A reversal or dispute is `OPEN`, `WON`, `LOST` or `REVERSED`; a lost or reversed one moves a paid order to `REVERSED`.
+A refund belongs to one successful attempt; `refundedPaise` changes only on `SUCCESS`. A refund never changes the activity record or the applicant status. A reversal or dispute is `OPEN`, `WON`, `LOST` or `REVERSED`; see [Reversals and disputes](#reversals-and-disputes).
 
 ## Orders and attempts
 
@@ -329,7 +331,7 @@ flowchart TD
 - **Stored with a pending attempt:** `sessionPayload` on the attempt, `PORDER#<provider>#<ref>`, and `WATCH#ATTEMPT#<attemptId>` (`pendingShard` `WATCH`, `nextCheckAt` after the first poll delay, `checks`).
 - **Idempotency:** `IDEM#<profileId>#<key>` holds a fingerprint of the request and, on success, its result. A failed request releases the key; an unfinished one can be taken over after 60 seconds.
 - **Rate limit:** `RATE#<profileId>#<window start>` counts order and attempt requests in fixed windows (`riderRateLimit`). Replays are not counted.
-- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`, `REQUEST_CANCELLED`. `from`/`to` are order statuses; the actor is the `profileId`, a staff `sub`, `SYSTEM` or `GATEWAY`.
+- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`, `REQUEST_CANCELLED`, `REFUND_REQUESTED`, `REFUND_PENDING`, `REFUND_SUCCEEDED`, `REFUND_FAILED`, `REVERSAL_RECORDED`. `from`/`to` are order statuses; the actor is the `profileId`, a staff `sub`, `SYSTEM` or `GATEWAY`.
 - **My payments:** the tours come from `RiderTours`; each is read through `ParticipantIndex` under the caller's Rider ID and pre-registration ID, then filtered by `profileId`. Tours without a `Payment` table are skipped.
 
 ## Callbacks and completion
@@ -340,8 +342,9 @@ flowchart TD
 |---|---|
 | `callbacks` | Applies each verified event once |
 | `event_bridge` | What a payment result does to the order and the event |
-| `exceptions` | Cases that need an organizer |
-| `notify`, `metrics` | Rider notifications; CloudWatch metrics |
+| `refunds`, `reversals` | What a [refund](#refunds) or [reversal](#reversals-and-disputes) result does |
+| `exceptions` | [Cases that need an organizer](#exceptions) |
+| `notify`, `metrics` | Notifications; CloudWatch metrics |
 
 ```mermaid
 sequenceDiagram
@@ -368,7 +371,7 @@ sequenceDiagram
 
 **Replays.** `CBEVT#<provider>#<eventId>` (30 days) is written after the change, so a delivery that failed half way is applied when the provider repeats it. Applying is also safe to repeat by itself: every write is conditional on what was read, and a conflict is read and decided again, up to three times.
 
-**Answers.** A result that cannot be applied (unknown reference, or an amount that differs from the attempt's) is logged, acknowledged with `200`, not remembered and changes nothing. A write that fails is `500`. A signature failure is logged without the signature and counted in the metric `PaymentCallbackSignatureFailure` (namespace `tour-data-api/Payments`, dimension `Stack`), written as an embedded metric format log line. Refund and reversal events are not applied yet and answer `500`, so they are not lost.
+**Answers.** A result that cannot be applied (unknown reference, or an amount that differs from the attempt's) is logged, acknowledged with `200`, not remembered and changes nothing. A write that fails is `500`. A signature failure is logged without the signature and counted in the metric `PaymentCallbackSignatureFailure` (namespace `tour-data-api/Payments`, dimension `Stack`), written as an embedded metric format log line. A reversal that arrives before its payment's success is `500`, so it is sent again.
 
 **Success.** One `TransactWriteItems` writes the attempt (`SUCCESS`, `utr`, `maskedVpa`, `providerTxnRef`), the order, the `PTXN#` and `UTR#` references, the timeline entry, the removal of the poller's `WATCH#` item, any exception and, for an activity order, the record with the applicant status change. Notifications follow the commit.
 
@@ -386,9 +389,7 @@ sequenceDiagram
 
 **Failure or expiry.** The attempt takes the result (`UNKNOWN` can only become `FAILED`). The order returns to `OPEN`, or `EXPIRED` for a request past its expiry, only when this is its newest attempt and it is `IN_PROGRESS`. A result for a successful attempt is ignored.
 
-**Exceptions** are items of `PaymentReconciliation`: `pk` `EXCEPTION#<id>`, `sk` `META`, `gsi1pk` `EXCEPTION#OPEN`, `gsi1sk` the creation time. The ID is a hash of type, tour, order and subject, so a case is raised once. They are written in the payment's transaction.
-
-**Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. Their rules are not seeded yet, so nothing reaches the rider. The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
+**Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. Refunds and reversals send `REFUND_PROCESSED` (rider), `REFUND_FAILED` and `PAYMENT_REVERSED` (administrators), with `refundAmount` for the refund rules. The rules are not seeded yet, so nothing is delivered. The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
 
 ## Offline payments and requests
 
@@ -449,6 +450,74 @@ Paying (online or offline) or cancelling a request removes its `WATCH#EXPIRY#` i
 
 The indexes hold order items only, so anything that needs every order's attempts scans the tour table once instead of querying order by order. `ActivityIndex` is keyed by occurrence, which no filter names, so event and activity filters are applied to the orders read. Names come from `RiderProfile`.
 
+## Refunds
+
+`PaymentsMgmtApi`, `PAYMENT_REFUND`; module `foundation/refunds`. The payments switch does not apply.
+
+| Handler (`src/functions/payments/`) | Route |
+|---|---|
+| `create_payment_refund` | `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds` |
+| `retry_payment_refund` | `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` |
+
+A refund belongs to one `SUCCESS` attempt: the one named, otherwise the one that paid the order. What is left of it is its amount less its `REQUESTED`, `PENDING` and `SUCCESS` refunds (`422 REFUND_EXCEEDS_PAID`). A reversed attempt has nothing left. `GATEWAY` is only for UPI attempts.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Management app
+    participant H as create_payment_refund
+    participant F as foundation
+    participant I as integration and gateway
+    participant D as DynamoDB
+    App->>H: refund (Idempotency-Key)
+    H->>F: idempotency, amount and mode rules
+    alt outside the gateway
+        F->>D: one transaction: refund SUCCESS, refundedPaise, timeline
+    else gateway
+        F->>D: one transaction: refund REQUESTED, refundSeq, timeline, WATCH#REFUND#
+        F->>I: refund (the attempt's own provider)
+        alt the call fails
+            F->>D: refund FAILED, REFUND_FAILED exception
+        else accepted
+            F->>D: refund PENDING, PREFUND# reference
+        end
+    end
+    H-->>App: 201 refund and order
+    I-)F: later: callback or status check
+    F->>D: SUCCESS adds refundedPaise, FAILED raises an exception
+```
+
+- **No double refund:** the transaction that adds a refund also moves the order's `refundSeq` from the value that was read and requires the attempt to be still `SUCCESS`, so of two requests made at once one gets `409 PAYMENT_STATE_CHANGED`.
+- **Result:** `refunds.apply_refund_event` serves callbacks and status checks. It finds the refund through `PREFUND#`, ignores an answer to a request that has since been retried, and records a `SUCCESS` even after `FAILED`, because the money has moved. `refundedPaise` changes only on `SUCCESS`.
+- **Failure:** the refund is `FAILED` and a `REFUND_FAILED` case is raised, one for each failed request. A provider call that fails or times out also ends here, although the provider may have accepted it; a real adapter must make `refund` safe to repeat for one `refundId`.
+- **Retry:** only a `FAILED` gateway refund, under the same `refundId`, with the amount rules checked again. It is a new provider refund.
+- **Unchanged:** the activity record and the applicant status.
+
+## Reversals and disputes
+
+`foundation/reversals.apply_reversal_event`, for callbacks and settlement lines. The payment is found through `PORDER#`; one `REVERSAL#<id>` item per provider reversal or dispute holds its status, which only changes from `OPEN`. A new item raises a `REVERSAL` or `DISPUTE` case.
+
+| Result | Effect |
+|---|---|
+| `OPEN`, `WON` | Recorded only |
+| `REVERSED`, `LOST` | The attempt is `REVERSED`, its amount leaves `paidPaise`, a `PAID` order is `REVERSED` and `PAYMENT_REVERSED` is sent |
+| The same, when another successful attempt remains (a duplicate) | As above, but the order stays `PAID` |
+
+A reversal that exceeds the attempt's amount, or has an unknown reference, is logged and not applied. The activity record and the applicant status never change. A `REVERSED` order cannot be paid again.
+
+## Exceptions
+
+`PaymentsMgmtApi`; module `foundation/exceptions`.
+
+| Handler | Route | Access |
+|---|---|---|
+| `list_payment_exceptions` | `GET /v1/payments/exceptions` | `PAYMENT_VIEW` |
+| `resolve_payment_exception` | `POST /v1/payments/exceptions/{exceptionId}/resolve` | `PAYMENT_MANAGE` |
+
+- **Items** of `PaymentReconciliation`: `pk` `EXCEPTION#<id>`, `sk` `META`, `gsi1pk` `EXCEPTION#OPEN` or `EXCEPTION#RESOLVED`, `gsi1sk` the creation time. The ID is a hash of type, tour, order and subject, so a case is raised once. `exception_op` writes it in the caller's transaction, `raise_exception` on its own; a case without a tour has no `tourId` or `orderId`.
+- **List:** one status at a time, newest first. Callers with `PAYMENT_RECONCILE` also see the unmatched bank lines (`gsi1pk` `BANK_LINE#UNMATCHED`) as `BANK_LINE_UNMATCHED`; they are not copied into exceptions and are left out when `tourId` is given.
+- **Resolve:** stores the note, the time and the staff `sub`, writes an audit line and moves no money.
+
 ## Activity payment flow
 
 ```mermaid
@@ -480,8 +549,6 @@ If the callback does not arrive, the status poller queries the provider and appl
 
 | Section | Phase |
 |---|---|
-| Refund sequence | B9 |
-| Listing and resolving exceptions | B9 |
 | Status poller and settlement reconciliation (with flowchart) | B10 |
 | Bank statement reconciliation (with flowchart) | B11 |
 | Security and operations | B14 |
@@ -501,3 +568,6 @@ The app plans (rider and management) still need to be checked against these; the
 | 7 | Details the plan did not fix: field length limits, summary and report definitions, timeline types, the extra not-found and conflict codes | As written in the [API reference](api-reference.md#payments) |
 | 8 | Offline payment of a request past `expiresAt` | Rejected with `409 ORDER_NOT_PAYABLE`, like an online payment |
 | 9 | The requirements let a request be cancelled until it is paid; the plan and contract only while `OPEN` | An `IN_PROGRESS` request cannot be cancelled until its attempt ends |
+| 10 | The requirements say a reversal marks the order as reversed, without covering a reversed duplicate payment | The order stays `PAID` while another successful payment covers it |
+| 11 | `paidPaise` after a reversal | The reversed amount is deducted, so refunds made before it can make `netPaise` negative |
+| 12 | A gateway refund whose provider call fails | `201` with the refund `FAILED` (not `502`), so a repeat of the request does not ask the provider again |

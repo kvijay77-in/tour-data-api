@@ -103,6 +103,35 @@ def load_records(tour_id: str, order_id: str) -> Optional[Dict[str, Any]]:
     return group_records(items)
 
 
+def _status_update_op(
+    tour_id: str,
+    record: Record,
+    status_attribute: str,
+    expected: str,
+    changes: Record,
+    remove: Sequence[str],
+) -> store.Operation:
+    changes = {**changes, "updatedAt": utc_now_iso()}
+    names = {f"#{name}": name for name in (*changes, *remove)}
+    names[f"#{status_attribute}"] = status_attribute
+    expression = "SET " + ", ".join(f"#{name} = :{name}" for name in changes)
+    if remove:
+        expression += " REMOVE " + ", ".join(f"#{name}" for name in remove)
+    return {
+        "Update": {
+            "TableName": store.payment_table(tour_id),
+            "Key": {"orderId": record["orderId"], "sk": record["sk"]},
+            "UpdateExpression": expression,
+            "ConditionExpression": f"#{status_attribute} = :expected",
+            "ExpressionAttributeNames": names,
+            "ExpressionAttributeValues": {
+                **{f":{name}": value for name, value in changes.items()},
+                ":expected": expected,
+            },
+        }
+    }
+
+
 def attempt_update_op(
     tour_id: str,
     attempt: Record,
@@ -111,25 +140,27 @@ def attempt_update_op(
     remove: Sequence[str] = (),
 ) -> store.Operation:
     """Change an attempt that still has the expected status."""
-    changes = {**changes, "updatedAt": utc_now_iso()}
-    names = {f"#{name}": name for name in (*changes, *remove)}
-    names["#attemptStatus"] = "attemptStatus"
-    expression = "SET " + ", ".join(f"#{name} = :{name}" for name in changes)
-    if remove:
-        expression += " REMOVE " + ", ".join(f"#{name}" for name in remove)
-    return {
-        "Update": {
-            "TableName": store.payment_table(tour_id),
-            "Key": {"orderId": attempt["orderId"], "sk": attempt["sk"]},
-            "UpdateExpression": expression,
-            "ConditionExpression": "#attemptStatus = :expected",
-            "ExpressionAttributeNames": names,
-            "ExpressionAttributeValues": {
-                **{f":{name}": value for name, value in changes.items()},
-                ":expected": expected,
-            },
-        }
-    }
+    return _status_update_op(
+        tour_id, attempt, "attemptStatus", expected, changes, remove
+    )
+
+
+def refund_update_op(
+    tour_id: str,
+    refund: Record,
+    expected: str,
+    changes: Record,
+    remove: Sequence[str] = (),
+) -> store.Operation:
+    """Change a refund that still has the expected status."""
+    return _status_update_op(tour_id, refund, "refundStatus", expected, changes, remove)
+
+
+def reversal_update_op(
+    tour_id: str, reversal: Record, expected: str, changes: Record
+) -> store.Operation:
+    """Change a reversal or dispute that still has the expected status."""
+    return _status_update_op(tour_id, reversal, "reversalStatus", expected, changes, ())
 
 
 def order_move_op(

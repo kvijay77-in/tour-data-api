@@ -452,7 +452,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 
 #### Payments
 
-> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback, for payment results (refund and reversal events answer `500` until they are applied); (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export. All other payment endpoints and the tour archive check follow in phases B9–B13 of the payments backend plan. Design: [Payments](payments.md).
+> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback; (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export; (phase B9) refunds and their retry, reversal events, and the exceptions list and resolve. All other payment endpoints and the tour archive check follow in phases B10–B13 of the payments backend plan. Design: [Payments](payments.md).
 
 ##### Base URLs
 
@@ -508,7 +508,7 @@ Where a path exists on both APIs, the base URL decides the caller type and the r
 | `participantType`, `participantId` | `TOUR_RIDER` or `APPLICANT`, with the ID the order was created with. An applicant's order keeps the pre-registration ID after a Rider ID is allocated |
 | `status` | `OPEN`, `IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REVERSED` |
 | `displayStatus` | Same as `status`, except a `PAID` order shows `PARTLY_REFUNDED` or `REFUNDED` |
-| `paidPaise` | Total of all successful attempts. It exceeds `amountPaise` when a duplicate payment was received, and is non-zero on an `EXPIRED` or `CANCELLED` order that was paid late |
+| `paidPaise` | Total of all successful attempts; a reversed one is deducted. It exceeds `amountPaise` when a duplicate payment was received, and is non-zero on an `EXPIRED` or `CANCELLED` order that was paid late |
 | `flags` | `LATE_COMPLETION`, `DUPLICATE`, `OVERPAID` |
 | `latestAttempt` | The attempt that paid the order once it is `PAID` or `REVERSED`, otherwise the newest attempt; `null` when there is none |
 | Attempt `channel` | `UPI_INTENT` or `OFFLINE` (`provider` and `mode` are `null` for offline; `offlineMethod` is `CASH` or `BANK_TRANSFER`) |
@@ -567,15 +567,15 @@ Management orders, requests and refunds (`PaymentsMgmtApi`):
 | `POST /v1/tours/{tourId}/payments/requests` | `tourId` | None | Required: `participants[] {participantType, participantId}, title, amountPaise, expiresAt`; Optional: `notes` | `PAYMENT_MANAGE`; `Idempotency-Key`. Payments must be available (`409 PAYMENTS_DISABLED`). Tour `OPEN`, `ACTIVE` or `COMPLETED` (`409 TOUR_NOT_OPEN_FOR_REQUESTS`). 1-200 participants without repeats; `title` 1-100, `notes` 1-500; `amountPaise` 100 to `maxAmountPaise`; `expiresAt` in the future, stored to the second. All participants are validated before anything is written (`404 PARTICIPANT_NOT_FOUND`, `details.participants`). Returns `201 { orders }` in the order of `participants`. If the call fails part way, repeat it with the same key: it completes the batch without duplicates |
 | `POST /v1/tours/{tourId}/payments/requests/{orderId}/cancel` | `tourId, orderId` | None | Optional: `reason` (1-500) | `PAYMENT_MANAGE`. Only an `OPEN` request (`409 REQUEST_NOT_CANCELLABLE`, also for an activity order); allowed when payments are off. `404 PAYMENT_ORDER_NOT_FOUND`. The reason is stored and not returned. Returns `{ order }` |
 | `POST /v1/tours/{tourId}/payments/reminders` | `tourId` | None | Either `orderIds[]`, or `eventId, activityId` | `PAYMENT_MANAGE`. Recipients have an `OPEN` request or an unpaid, payable activity. At most 1000 recipients. Returns `{ recipients, truncated }` |
-| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds` | `tourId, orderId` | None | Required: `amountPaise, reason, mode`; `reference` for `OUTSIDE_GATEWAY`; Optional: `attemptId` | `PAYMENT_REFUND`; `Idempotency-Key`. `attemptId` picks the payment to refund (needed to refund a duplicate); default is the attempt that paid the order. `amountPaise` ≤ what that attempt paid less its successful and pending refunds (`422 REFUND_EXCEEDS_PAID`). `GATEWAY` only for UPI attempts (`422 REFUND_MODE_NOT_ALLOWED`). `reason` 1-500. `OUTSIDE_GATEWAY` is `SUCCESS` at once; `GATEWAY` starts `PENDING`. Returns `201 { refund, order }` |
-| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | `tourId, orderId, refundId` | None | None | `PAYMENT_REFUND`. Only a `FAILED` gateway refund (`409 PAYMENT_STATE_CHANGED`). Keeps the `refundId`. Returns `{ refund }` |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds` | `tourId, orderId` | None | Required: `amountPaise, reason, mode`; `reference` for `OUTSIDE_GATEWAY`; Optional: `attemptId` | `PAYMENT_REFUND`; `Idempotency-Key`. `attemptId` picks the payment to refund (needed to refund a duplicate); default is the attempt that paid the order. `amountPaise` ≤ what that attempt paid less its successful and pending refunds (`422 REFUND_EXCEEDS_PAID`). `GATEWAY` only for UPI attempts (`422 REFUND_MODE_NOT_ALLOWED`). `reason` 1-500. `OUTSIDE_GATEWAY` is `SUCCESS` at once; `GATEWAY` starts `PENDING`, or is `FAILED` when the provider call fails (retry it). `reference` (1-100) is rejected for `GATEWAY`; an `attemptId` of another order is `400 VALIDATION_ERROR`. `404 TOUR_NOT_FOUND`, `404 PAYMENT_ORDER_NOT_FOUND`, `409 PAYMENT_STATE_CHANGED` when another refund or a reversal got in first, `503 PAYMENT_PROVIDER_NOT_CONFIGURED`. Allowed when payments are off. Returns `201 { refund, order }` |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | `tourId, orderId, refundId` | None | None | `PAYMENT_REFUND`. Only a `FAILED` gateway refund (`409 PAYMENT_STATE_CHANGED`). Keeps the `refundId`. The amount rules are checked again (`422 REFUND_EXCEEDS_PAID`). `404 PAYMENT_REFUND_NOT_FOUND`. Returns `{ refund }`, `PENDING`, or `FAILED` when the provider call fails again |
 
 Exceptions and reconciliation (`PaymentsMgmtApi`):
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `GET /v1/payments/exceptions` | None | `tourId`, `type`, `status` (`OPEN` default, `RESOLVED`), `limit`, `nextToken` | None | `PAYMENT_VIEW`. Returns `{ exceptions, nextToken }`. `type`: `UNKNOWN_ATTEMPT`, `DUPLICATE_PAYMENT`, `OVERPAYMENT`, `LATE_COMPLETION`, `STATUS_NOT_APPLIED`, `REFUND_FAILED`, `REVERSAL`, `DISPUTE`, `SETTLEMENT_MISSING`, `SETTLEMENT_MISMATCH`, `SETTLEMENT_UNKNOWN`, `BANK_LINE_UNMATCHED`. `BANK_LINE_UNMATCHED` entries are listed only for callers with `PAYMENT_RECONCILE`, have a `lineId` and no `exceptionId`, and clear when the line is matched or ignored |
-| `POST /v1/payments/exceptions/{exceptionId}/resolve` | `exceptionId` | None | Required: `note` (1-500) | `PAYMENT_MANAGE`. `409 PAYMENT_STATE_CHANGED` when already resolved. Returns `{ exception }`. Resolving records the note; it moves no money |
+| `GET /v1/payments/exceptions` | None | `tourId`, `type`, `status` (`OPEN` default, `RESOLVED`), `limit`, `nextToken` | None | `PAYMENT_VIEW`. Returns `{ exceptions, nextToken }`. `type`: `UNKNOWN_ATTEMPT`, `DUPLICATE_PAYMENT`, `OVERPAYMENT`, `LATE_COMPLETION`, `STATUS_NOT_APPLIED`, `REFUND_FAILED`, `REVERSAL`, `DISPUTE`, `SETTLEMENT_MISSING`, `SETTLEMENT_MISMATCH`, `SETTLEMENT_UNKNOWN`, `BANK_LINE_UNMATCHED`. `BANK_LINE_UNMATCHED` entries are listed only for callers with `PAYMENT_RECONCILE`, have a `lineId` and no `exceptionId`, and clear when the line is matched or ignored; they are left out when `tourId` is given or `status` is `RESOLVED`. Each entry is `{ exceptionId, type, status, tourId, orderId, details, createdAt, note, resolvedAt, resolvedBy }` (a bank line: `{ type, status, lineId, tourId, orderId, details { uploadId }, createdAt }`), newest first; `tourId` and `orderId` are `null` when the case belongs to no tour |
+| `POST /v1/payments/exceptions/{exceptionId}/resolve` | `exceptionId` | None | Required: `note` (1-500) | `PAYMENT_MANAGE`. `404 PAYMENT_EXCEPTION_NOT_FOUND`; `409 PAYMENT_STATE_CHANGED` when already resolved. Returns `{ exception }`. Resolving records the note; it moves no money |
 | `GET /v1/payments/settlements` | None | `from`, `to`, `status` (`UNMATCHED`, `SUGGESTED`, `MATCHED` bank match), `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ settlements, nextToken }` |
 | `GET /v1/payments/settlements/{settlementId}` | `settlementId` | None | None | `PAYMENT_RECONCILE`. Returns `{ settlement }` with `lines[]`; line `type` `PAYMENT`/`REFUND`, `result` `SETTLED`, `AMOUNT_MISMATCH` or `UNKNOWN` |
 | `GET /v1/payments/bank-formats` | None | None | None | `PAYMENT_RECONCILE`. Returns `{ formats }` |
@@ -593,7 +593,7 @@ Gateway callback (`PaymentCallbackApi`):
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `POST /v1/payments/callbacks/{provider}` | `provider` | None | Provider-defined | No JWT. The provider's signature is checked before the body has any effect (`401 PAYMENT_SIGNATURE_INVALID`). Body ≤ 64 KB (`413 PAYLOAD_TOO_LARGE`); unknown provider `404 PAYMENT_PROVIDER_UNKNOWN`. Throttled. Repeats return `200` and change nothing; `200` is returned only after the change is stored, otherwise `500` so the provider retries. A result for an unknown reference, or with an amount that differs from the attempt's, is `200`, logged and not applied. Refund and reversal events are not applied yet (`500`). Mock headers: `X-Mock-Timestamp` and `X-Mock-Signature` (HMAC-SHA256 of `<timestamp>.<raw body>`, 5-minute window) |
+| `POST /v1/payments/callbacks/{provider}` | `provider` | None | Provider-defined | No JWT. The provider's signature is checked before the body has any effect (`401 PAYMENT_SIGNATURE_INVALID`). Body ≤ 64 KB (`413 PAYLOAD_TOO_LARGE`); unknown provider `404 PAYMENT_PROVIDER_UNKNOWN`. Throttled. Repeats return `200` and change nothing; `200` is returned only after the change is stored, otherwise `500` so the provider retries. A result for an unknown reference, or with an amount that differs from the attempt's, is `200`, logged and not applied. A refund or reversal event is applied in the same way; a reversal that arrives before its payment's success is `500`. Mock headers: `X-Mock-Timestamp` and `X-Mock-Signature` (HMAC-SHA256 of `<timestamp>.<raw body>`, 5-minute window) |
 
 ##### Changes to existing APIs for payments
 
@@ -3899,7 +3899,8 @@ Idempotency-Key: 2c7e5a90-3b1f-4d84-9a6c-e0f2b4d86c17
 Response `201 Created`:
 ```json
 { "refund": { "refundId": "rfd_01JF5B2C9D", "attemptId": "att_01JF3K8R7M", "amountPaise": 500000, "status": "PENDING",
-              "mode": "GATEWAY", "reason": "Room downgrade", "createdAt": "2026-12-06T07:59:00Z" },
+              "mode": "GATEWAY", "reason": "Room downgrade", "reference": null,
+              "requestedBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "createdAt": "2026-12-06T07:59:00Z" },
   "order": { ... } }
 ```
 
@@ -3922,14 +3923,14 @@ Response `200 OK`:
 {
   "exceptions": [
     { "exceptionId": "exc_01JF6C3D0E", "type": "DUPLICATE_PAYMENT", "status": "OPEN", "tourId": "TOT-2027",
-      "orderId": "ord_01JF3K8QZ4", "details": { "attemptId": "att_01JF6C3CZZ", "amountPaise": 2500000 },
-      "createdAt": "2026-12-07T09:00:00Z" }
+      "orderId": "ord_01JF3K8QZ4", "details": { "attemptId": "att_01JF6C3CZZ" },
+      "createdAt": "2026-12-07T09:00:00Z", "note": null, "resolvedAt": null, "resolvedBy": null }
   ],
   "nextToken": null
 }
 ```
 
-`details` holds the IDs the case refers to (`attemptId`, `refundId`, `settlementId`).
+`details` holds the IDs the case refers to (`attemptId`, `refundId`, `reversalId`, `settlementId`) and, where useful, a normalised code.
 
 ##### Resolve Payment Exception
 

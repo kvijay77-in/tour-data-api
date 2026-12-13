@@ -66,6 +66,28 @@ def provider_txn_op(
     return _reference_op(ref_key, tour_id, order_id, attempt_id)
 
 
+def provider_refund_op(
+    provider: str,
+    provider_refund_ref: str,
+    tour_id: str,
+    order_id: str,
+    attempt_id: str,
+    refund_id: str,
+) -> Operation:
+    """``PREFUND#``: finds the refund a callback or settlement line is about."""
+    ref_key = f"PREFUND#{provider}#{provider_refund_ref}"
+    operation = _reference_op(ref_key, tour_id, order_id, attempt_id)
+    operation["Put"]["Item"]["refundId"] = refund_id
+    return operation
+
+
+def provider_refund(
+    provider: str, provider_refund_ref: str
+) -> Optional[Dict[str, Any]]:
+    """``{tourId, orderId, attemptId, refundId}`` of a provider's refund reference."""
+    return _get(f"PREFUND#{provider}#{provider_refund_ref}")
+
+
 def utr_op(utr: str, tour_id: str, order_id: str, attempt_id: str) -> Operation:
     """``UTR#``: finds the attempt of a bank reference."""
     return _reference_op(f"UTR#{utr}", tour_id, order_id, attempt_id)
@@ -118,6 +140,28 @@ def watch_attempt_op(
     )
 
 
+def _refund_watch_key(refund_id: str) -> str:
+    return f"WATCH#REFUND#{refund_id}"
+
+
+def watch_refund_op(
+    tour_id: str, order_id: str, refund_id: str, delay_minutes: int
+) -> Operation:
+    """``WATCH#``: the status poller checks a gateway refund until it is final."""
+    due = datetime.now(timezone.utc) + timedelta(minutes=delay_minutes)
+    return _put(
+        {
+            "refKey": _refund_watch_key(refund_id),
+            "pendingShard": WATCH_SHARD,
+            "nextCheckAt": due.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "tourId": tour_id,
+            "orderId": order_id,
+            "refundId": refund_id,
+            "checks": 0,
+        }
+    )
+
+
 def _delete(ref_key: str) -> Operation:
     return {"Delete": {"TableName": lookup_table(), "Key": {"refKey": ref_key}}}
 
@@ -125,6 +169,11 @@ def _delete(ref_key: str) -> Operation:
 def unwatch_attempt_op(attempt_id: str) -> Operation:
     """Remove the poller's work item of a finished attempt."""
     return _delete(_watch_key(attempt_id))
+
+
+def unwatch_refund_op(refund_id: str) -> Operation:
+    """Remove the poller's work item of a finished refund."""
+    return _delete(_refund_watch_key(refund_id))
 
 
 def _expiry_key(order_id: str) -> str:

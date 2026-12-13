@@ -200,18 +200,20 @@ def _completion(order: Record, attempt: Record, source: _Source) -> _Completion:
 
 
 def _paid_order_op(
-    order: Record, completion: _Completion, amount: int, paid_at: str
+    order: Record, completion: _Completion, attempt: Record, paid_at: str
 ) -> store.Operation:
     """The order with the money of one more successful attempt."""
     paid = int(order.get("paidPaise") or 0)
     changes = {
         "status": completion.target,
-        "paidPaise": paid + amount,
+        "paidPaise": paid + int(attempt["amountPaise"]),
         "flags": sorted(set(completion.flags)),
         "updatedAt": utc_now_iso(),
     }
     if completion.target == OrderStatus.PAID.value and not order.get("paidAt"):
         changes["paidAt"] = paid_at
+    if completion.target == OrderStatus.PAID.value != order["status"]:
+        changes["paidAttemptId"] = attempt["attemptId"]
     return {
         "Update": {
             "TableName": store.payment_table(order["tourId"]),
@@ -272,7 +274,7 @@ def _succeed(
                 changes,
                 remove=["failureCode"],
             ),
-            _paid_order_op(order, completion, result.amountPaise, result.occurredAt),
+            _paid_order_op(order, completion, attempt, result.occurredAt),
             timeline.event_op(
                 tour_id,
                 order_id,
@@ -341,7 +343,7 @@ def apply_offline_payment(order: Record, attempt: Record, actor: str) -> bool:
     written = store.try_commit(
         [
             {"Put": {"TableName": store.payment_table(tour_id), "Item": attempt}},
-            _paid_order_op(order, completion, attempt["amountPaise"], paid_at),
+            _paid_order_op(order, completion, attempt, paid_at),
             timeline.event_op(
                 tour_id,
                 order_id,

@@ -158,21 +158,35 @@ def test_routes_are_on_the_payment_apis():
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders"),
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders/{orderId}"),
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/export"),
+        (
+            "PaymentsMgmtApi",
+            "POST",
+            "/v1/tours/{tourId}/payments/orders/{orderId}/refunds",
+        ),
+        (
+            "PaymentsMgmtApi",
+            "POST",
+            "/v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry",
+        ),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/exceptions"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/exceptions/{exceptionId}/resolve"),
     }
 
 
-# Functions that complete a payment also read the notification length limits.
-COMPLETING = {
+# Functions that send notifications also read their length limits.
+NOTIFYING = {
     "CreatePaymentOrderFunction",
     "CreatePaymentAttemptFunction",
     "PaymentCallbackFunction",
     "RecordOfflinePaymentFunction",
+    "CreatePaymentRefundFunction",
+    "RetryPaymentRefundFunction",
 }
 
 
 def test_app_config_access_is_limited_to_the_payment_items():
     for name, resource in PAYMENTS["Resources"].items():
-        allowed = [["PAYMENT"]] + ([["NOTIFICATION"]] if name in COMPLETING else [])
+        allowed = [["PAYMENT"]] + ([["NOTIFICATION"]] if name in NOTIFYING else [])
         for policy in resource.get("Properties", {}).get("Policies", []):
             for statement in _policy_statements(policy):
                 if "AppConfigTableName" in str(statement["Resource"]):

@@ -78,6 +78,18 @@ def _display_status(order: Dict[str, Any]) -> str:
     return "REFUNDED" if refunded >= order.get("paidPaise", 0) else "PARTLY_REFUNDED"
 
 
+def paying_attempt(records: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The attempt that paid the order; for an order paid too late to count, the
+    first that brought money. ``None`` when nothing was received.
+    """
+    paying = [a for a in records["attempts"] if a["attemptStatus"] in _PAYING]
+    recorded = records["order"].get("paidAttemptId")
+    return next(
+        (a for a in paying if a["attemptId"] == recorded),
+        paying[0] if paying else None,
+    )
+
+
 def _latest_attempt(records: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The paying attempt once the order is paid, otherwise the newest one."""
     attempts = records["attempts"]
@@ -85,8 +97,8 @@ def _latest_attempt(records: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         OrderStatus.PAID.value,
         OrderStatus.REVERSED.value,
     ):
-        paying = [a for a in attempts if a["attemptStatus"] in _PAYING]
-        attempts = paying[:1] or attempts
+        paying = paying_attempt(records)
+        attempts = [paying] if paying else attempts
     if not attempts:
         return None
     latest = attempts[-1]
@@ -112,6 +124,14 @@ def staff_order(records: Dict[str, Any]) -> Dict[str, Any]:
     return {**rider_order(records), "profileId": records["order"].get("profileId")}
 
 
+def staff_refund(refund: Dict[str, Any]) -> Dict[str, Any]:
+    """A refund as management sees it, with its reason and who asked for it."""
+    return _pick(
+        {**refund, "status": refund["refundStatus"]},
+        REFUND_FIELDS + STAFF_REFUND_FIELDS,
+    )
+
+
 def staff_order_details(
     records: Dict[str, Any], participant_name: Optional[str]
 ) -> Dict[str, Any]:
@@ -122,13 +142,7 @@ def staff_order_details(
         _pick({**attempt, "status": attempt["attemptStatus"]}, ATTEMPT_FIELDS)
         for attempt in records["attempts"]
     ]
-    view["refunds"] = [
-        _pick(
-            {**refund, "status": refund["refundStatus"]},
-            REFUND_FIELDS + STAFF_REFUND_FIELDS,
-        )
-        for refund in records["refunds"]
-    ]
+    view["refunds"] = [staff_refund(refund) for refund in records["refunds"]]
     view["reversals"] = [
         _pick({**reversal, "status": reversal["reversalStatus"]}, REVERSAL_FIELDS)
         for reversal in records["reversals"]

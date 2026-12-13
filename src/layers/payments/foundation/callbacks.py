@@ -2,7 +2,7 @@
 
 from typing import List
 
-from foundation import event_bridge, lookup
+from foundation import event_bridge, lookup, refunds, reversals
 from integration.models import (
     GatewayEvent,
     GatewayPaymentEvent,
@@ -21,19 +21,15 @@ def apply_payment_event(
 def apply_refund_event(
     provider: str, event: GatewayRefundEvent
 ) -> event_bridge.Outcome:
-    """Not supported yet. Failing keeps the callback for the provider to repeat."""
-    raise NotImplementedError(
-        f"Refund callbacks are not applied yet: {provider} {event.providerEventId}"
-    )
+    """Apply a refund result."""
+    return refunds.apply_refund_event(provider, event)
 
 
 def apply_reversal_event(
     provider: str, event: GatewayReversalEvent
 ) -> event_bridge.Outcome:
-    """Not supported yet. Failing keeps the callback for the provider to repeat."""
-    raise NotImplementedError(
-        f"Reversal callbacks are not applied yet: {provider} {event.providerEventId}"
-    )
+    """Apply a bank reversal or a dispute."""
+    return reversals.apply_reversal_event(provider, event)
 
 
 def handle(provider: str, events: List[GatewayEvent]) -> None:

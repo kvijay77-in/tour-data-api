@@ -11,7 +11,7 @@ from validation import ValidationError, validate_tour_id
 
 from foundation.errors import PaymentError
 
-_ORDER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
 
@@ -54,16 +54,26 @@ def tour_id_of(event: Dict[str, Any]) -> str:
     return tour_id
 
 
+def validate_id(value: str, name: str) -> str:
+    """The value, if it has the shape of a payment ID."""
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise ValidationError(f"{name} is not a valid ID")
+    return value
+
+
 def validate_order_id(order_id: str) -> str:
     """The ``orderId``, if it has the shape of one."""
-    if not isinstance(order_id, str) or not _ORDER_ID.fullmatch(order_id):
-        raise ValidationError("orderId is not a valid ID")
-    return order_id
+    return validate_id(order_id, "orderId")
+
+
+def path_id_of(event: Dict[str, Any], name: str) -> str:
+    """A validated ID of the path, such as ``refundId``."""
+    return validate_id((event.get("pathParameters") or {}).get(name) or "", name)
 
 
 def order_id_of(event: Dict[str, Any]) -> str:
     """The validated ``orderId`` of the path."""
-    return validate_order_id((event.get("pathParameters") or {}).get("orderId") or "")
+    return path_id_of(event, "orderId")
 
 
 def limit_of(query: Dict[str, str]) -> int:

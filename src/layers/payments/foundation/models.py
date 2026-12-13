@@ -179,6 +179,9 @@ class PaymentRefund:
     status: RefundStatus = RefundStatus.REQUESTED
     reference: Optional[str] = None
     providerRefundRef: Optional[str] = None
+    failureCode: Optional[str] = None
+    # Times the provider was asked; a retry is one more.
+    sends: int = 0
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)
 

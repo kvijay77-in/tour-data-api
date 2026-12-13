@@ -1,4 +1,4 @@
-"""Rider notifications of a payment, sent after the change is stored.
+"""Rider and administrator notifications, sent after the change is stored.
 
 A notification problem never fails the payment.
 """
@@ -13,6 +13,9 @@ logger = get_logger(__name__)
 
 PAYMENT_SUCCEEDED = "PAYMENT_SUCCEEDED"
 PAYMENT_FAILED = "PAYMENT_FAILED"
+PAYMENT_REVERSED = "PAYMENT_REVERSED"
+REFUND_PROCESSED = "REFUND_PROCESSED"
+REFUND_FAILED = "REFUND_FAILED"
 
 Record = Dict[str, Any]
 
@@ -21,11 +24,11 @@ def _rupees(paise: int) -> str:
     return f"₹{paise // 100:,}.{paise % 100:02d}"
 
 
-def _send(rule_id: str, order: Record, attempt: Record, **extra: Any) -> None:
+def _send(rule_id: str, order: Record, amount_paise: Any, **extra: Any) -> None:
     try:
         tour_id = order["tourId"]
         tour = id_sequence.get_tour(tour_id) or {}
-        amount = int(attempt["amountPaise"])
+        amount = int(amount_paise)
         context = {
             "tourId": tour_id,
             "tourName": tour.get("name") or tour_id,
@@ -51,7 +54,7 @@ def payment_succeeded(order: Record, attempt: Record) -> None:
     _send(
         PAYMENT_SUCCEEDED,
         order,
-        attempt,
+        attempt["amountPaise"],
         utr=attempt.get("utr") or "",
         maskedVpa=attempt.get("maskedVpa") or "",
         paidAt=attempt.get("paidAt") or "",
@@ -60,4 +63,21 @@ def payment_succeeded(order: Record, attempt: Record) -> None:
 
 def payment_failed(order: Record, attempt: Record) -> None:
     """The rider's payment in progress did not go through."""
-    _send(PAYMENT_FAILED, order, attempt)
+    _send(PAYMENT_FAILED, order, attempt["amountPaise"])
+
+
+def payment_reversed(order: Record, amount_paise: int) -> None:
+    """The bank or a lost dispute took money back."""
+    _send(PAYMENT_REVERSED, order, amount_paise)
+
+
+def refund_processed(order: Record, refund: Record) -> None:
+    """The money is on its way back to the rider."""
+    amount = int(refund["amountPaise"])
+    _send(REFUND_PROCESSED, order, amount, refundAmount=_rupees(amount))
+
+
+def refund_failed(order: Record, refund: Record) -> None:
+    """A gateway refund did not go through; administrators can retry it."""
+    amount = int(refund["amountPaise"])
+    _send(REFUND_FAILED, order, amount, refundAmount=_rupees(amount))
