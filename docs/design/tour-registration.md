@@ -1,5 +1,5 @@
 # Tour registration
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 The tour registration workflow is an Event Engine event whose `participantScope` is `APPLICANT`. Its participants are **applicants** — rider profiles that applied for a tour — instead of tour riders. Activity **effects** move applicants through a fixed lifecycle. Requirements: [Tour registration requirements](../requirements/tour-registration.md).
 
@@ -90,6 +90,26 @@ A cancelled transaction maps its failed condition to `DUPLICATE_ACTIVITY_RECORD`
 ### Staff permission
 
 The staff record and cancel handlers look up the event scope first: `APPLICANT` events require `APPLICANT_MANAGE` (ADMINISTRATOR, SUPER_USER) and skip tour-user activity assignment; `TOUR_RIDER` events keep `EVENT_SCAN`.
+
+## Paying the tour fee
+
+An activity with a `payment` block is completed by its payment, not by a rider or staff record. `onSuccessStatus` moves the applicant along the [lifecycle](#applicant-lifecycle) in the same transaction that marks the order paid.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Rider app
+    participant P as Payments APIs
+    participant GW as Gateway
+    participant D as DynamoDB
+    App->>P: create order (applicant is CONFIRMED)
+    P->>GW: payment session
+    GW-)P: signed callback, success
+    P->>D: one transaction: attempt and order paid,<br/>activity record, applicant TOUR_FEE_PAID, RiderTours
+    P-)App: REGISTRATION_STATUS_CHANGED
+```
+
+The money is kept even when the status can no longer change (for example the applicant withdrew meanwhile): the order is `PAID`, the record is written, the status stays and a `STATUS_NOT_APPLIED` exception is raised. See [Callbacks and completion](payments.md#callbacks-and-completion).
 
 ## ID sequences
 

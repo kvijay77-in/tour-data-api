@@ -146,13 +146,34 @@ def test_routes_are_on_the_payment_apis():
         ("PaymentsRiderApi", "GET", "/v1/payments/me"),
         ("PaymentsRiderApi", "POST", "/v1/payments/mock/simulate"),
         ("PaymentsMgmtApi", "POST", "/v1/payments/mock/simulate"),
+        ("PaymentCallbackApi", "POST", "/v1/payments/callbacks/{provider}"),
     }
+
+
+# Functions that complete a payment also read the notification length limits.
+COMPLETING = {
+    "CreatePaymentOrderFunction",
+    "CreatePaymentAttemptFunction",
+    "PaymentCallbackFunction",
+}
 
 
 def test_app_config_access_is_limited_to_the_payment_items():
     for name, resource in PAYMENTS["Resources"].items():
+        allowed = [["PAYMENT"]] + ([["NOTIFICATION"]] if name in COMPLETING else [])
         for policy in resource.get("Properties", {}).get("Policies", []):
             for statement in _policy_statements(policy):
                 if "AppConfigTableName" in str(statement["Resource"]):
                     condition = statement["Condition"]["ForAllValues:StringEquals"]
-                    assert condition["dynamodb:LeadingKeys"] == ["PAYMENT"], name
+                    assert condition["dynamodb:LeadingKeys"] in allowed, name
+
+
+def test_the_callback_api_is_public_throttled_and_bounded():
+    api = PAYMENTS["Resources"]["PaymentCallbackApi"]["Properties"]
+    assert "Auth" not in api and "CorsConfiguration" not in api
+    assert api["DefaultRouteSettings"] == {
+        "ThrottlingBurstLimit": 20,
+        "ThrottlingRateLimit": 10,
+    }
+    function = PAYMENTS["Resources"]["PaymentCallbackFunction"]["Properties"]
+    assert function["ReservedConcurrentExecutions"] == 10

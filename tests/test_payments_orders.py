@@ -182,6 +182,7 @@ def _world(monkeypatch, aws_credentials):
         "RIDER_COGNITO_USER_TABLE": "o-links",
         "RIDER_TOURS_TABLE": "o-rider-tours",
         "PAYMENT_LOOKUP_TABLE": "o-lookup",
+        "PAYMENT_RECONCILIATION_TABLE": "o-reconciliation",
     }
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
@@ -198,6 +199,7 @@ def _world(monkeypatch, aws_credentials):
         _table(dynamodb, "o-links", "cognitoUserName")
         _table(dynamodb, "o-rider-tours", "profileId", "tourId")
         _table(dynamodb, "o-lookup", "refKey", index=True)
+        _table(dynamodb, "o-reconciliation", "pk", "sk")
         dynamodb.Table("o-app-config").put_item(
             Item={
                 "configType": "PAYMENT",
@@ -557,8 +559,19 @@ def test_a_payment_that_went_through_is_never_paid_again(world):
     order_id = first["order"]["orderId"]
     _provider(world, order_id, status="SUCCESS", succeedsAt=STAMP)
 
+    # The callback is still missing, so the order is completed here.
+    assert create() == (409, "ALREADY_PAID")
+    assert retry(order_id) == (409, "ALREADY_PAID")
+    assert get(order_id)[1]["order"]["status"] == "PAID"
+    assert len(_of(_items(world, order_id), "ATTEMPT#")) == 1
+
+
+def test_a_success_that_cannot_be_applied_is_not_paid_again(world):
+    _, first = create()
+    order_id = first["order"]["orderId"]
+    _provider(world, order_id, status="SUCCESS", succeedsAt=STAMP, amountPaise=1)
+
     assert create() == (409, "PAYMENT_STATE_CHANGED")
-    assert retry(order_id) == (409, "PAYMENT_STATE_CHANGED")
     assert len(_of(_items(world, order_id), "ATTEMPT#")) == 1
 
 

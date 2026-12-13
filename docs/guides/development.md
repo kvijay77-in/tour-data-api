@@ -178,7 +178,7 @@ pytest tests/test_payments_*.py -v
 
 ### Driving the Mock Gateway
 
-In dev and test, `POST /v1/payments/mock/simulate` on either payments API decides how a mock payment ends; the outcomes are listed under [Mock gateway](../design/payments.md#mock-gateway). It needs an existing order and `mock` attempt, created with the rider order API. Outcomes with a callback work once the callback API is built (phase B7); until then only `PENDING`, `DROP_CALLBACK` and `REFUND_FAIL` change the mock's state.
+In dev and test, `POST /v1/payments/mock/simulate` on either payments API decides how a mock payment ends; the outcomes are listed under [Mock gateway](../design/payments.md#mock-gateway). It needs an existing order and `mock` attempt, created with the rider order API. Outcomes with a callback are posted to the deployed `PaymentCallbackApi`, so they pass the real signature check. In tests, `test_payments_callbacks.py` routes the stubbed `urlopen` to the callback handler.
 
 ### Run Specific Tests
 

@@ -525,6 +525,10 @@ Resources:
               - lambda:GetFunctionCodeSigningConfig
               - lambda:GetFunctionRecursionConfig
               - lambda:GetRuntimeManagementConfig
+              # Reserved concurrency of the public payment callback function.
+              - lambda:PutFunctionConcurrency
+              - lambda:DeleteFunctionConcurrency
+              - lambda:GetFunctionConcurrency
               - lambda:AddPermission
               - lambda:RemovePermission
               - lambda:GetPolicy

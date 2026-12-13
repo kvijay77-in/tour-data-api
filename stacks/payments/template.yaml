@@ -32,6 +32,7 @@ Globals:
         RIDER_PUSH_DEVICE_TABLE: !Ref RiderPushDeviceTableName
         MGMT_PUSH_DEVICE_TABLE: !Ref MgmtPushDeviceTableName
         PAYMENT_LOOKUP_TABLE: !Ref PaymentLookupTable
+        PAYMENT_RECONCILIATION_TABLE: !Ref PaymentReconciliationTable
         # The parent stack name, so tour table names match the ones the main stack provisions.
         STACK_NAME: !Ref ParentStackName
         SUBSCRIPTION_ID: !Ref SubscriptionId
@@ -121,7 +122,7 @@ Resources:
       BuildMethod: python3.14
 
   # ============================================================================
-  # HTTP APIs (the public gateway callback API is added with the callback handler)
+  # HTTP APIs
   # ============================================================================
 
   PaymentsRiderApi:
@@ -184,6 +185,23 @@ Resources:
         ThrottlingRateLimit: 50
       Tags:
         Name: !Sub '${ParentStackName}-payments-api'
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourManagement
+        ManagedBy: SAM
+        feature: payments
+
+  # Public: gateway providers have no user token. The handler checks their signature.
+  PaymentCallbackApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: Gateway callbacks of the payment providers
+      StageName: !Ref Environment
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+      Tags:
+        Name: !Sub '${ParentStackName}-payments-callback-api'
         Project: tour-data-api
         Environment: !Ref Environment
         Application: TourManagement
@@ -601,7 +619,7 @@ Resources:
               Action: dynamodb:Query
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*/index/ProfileIdIndex'
             - Effect: Allow
-              Action: dynamodb:GetItem
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
             - Effect: Allow
               Action: dynamodb:Query
@@ -620,7 +638,7 @@ Resources:
               Action: dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
             - Effect: Allow
-              Action: dynamodb:Query
+              Action: [dynamodb:Query, dynamodb:PutItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
             - Effect: Allow
               Action: dynamodb:GetItem
@@ -628,17 +646,44 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
-            # Idempotency, rate limit, provider reference, poller item and mock state.
+            # Idempotency, rate limit, provider and bank references, poller item and mock state.
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*']
+                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
             # UpdateItem locks the activity payment with its first order.
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:UpdateItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+            # A payment that went through is completed here if its callback is missing.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderToursTableName}'
+            # Exceptions raised by a payment.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+            # Notifications of the payment and of the activity record.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Notification-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -669,7 +714,7 @@ Resources:
               Action: dynamodb:Query
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*/index/ProfileIdIndex'
             - Effect: Allow
-              Action: dynamodb:GetItem
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
             - Effect: Allow
               Action: dynamodb:Query
@@ -688,7 +733,7 @@ Resources:
               Action: dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
             - Effect: Allow
-              Action: dynamodb:Query
+              Action: [dynamodb:Query, dynamodb:PutItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
             - Effect: Allow
               Action: dynamodb:GetItem
@@ -696,16 +741,43 @@ Resources:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
-            # Idempotency, rate limit, provider reference, poller item and mock state.
+            # Idempotency, rate limit, provider and bank references, poller item and mock state.
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*']
+                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
             - Effect: Allow
               Action: dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+            # A payment that went through is completed here if its callback is missing.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderToursTableName}'
+            # Exceptions raised by a payment.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+            # Notifications of the payment and of the activity record.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Notification-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -828,8 +900,96 @@ Resources:
             Path: /v1/payments/me
             Method: GET
 
-  # Mock gateway only: drives a test payment (dev and test). The callback API's URL
-  # (PAYMENT_CALLBACK_BASE_URL) is added with that API.
+  # Gateway callbacks and the completion of the activity they paid for.
+
+  PaymentCallbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: payment_callback.lambda_handler
+      Description: Apply a signed gateway callback
+      # Bounds what a flood on the public endpoint can consume.
+      ReservedConcurrentExecutions: 10
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # Callback signing secrets, current and previous.
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ParentStackName}/payments/*/callback-secret'
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${ParentStackName}/payments/*/callback-secret-previous'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub 'ssm.${AWS::Region}.amazonaws.com'
+            # Provider and bank references, replay guard and poller item.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['PORDER#*', 'CBEVT#*', 'UTR#*', 'PTXN#*', 'WATCH#*']
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            # The activity record and the applicant status.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderToursTableName}'
+            # Exceptions raised by a payment.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+            # Notifications of the payment and of the activity record.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Notification-*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentCallbackApi
+            Path: /v1/payments/callbacks/{provider}
+            Method: POST
+
+  # Mock gateway only: drives a test payment (dev and test).
 
   MockSimulateRiderFunction:
     Type: AWS::Serverless::Function
@@ -838,6 +998,9 @@ Resources:
       CodeUri: ../../src/functions/payments/
       Handler: mock_simulate.rider_handler
       Description: Drive a mock payment outcome for the rider's own order
+      Environment:
+        Variables:
+          PAYMENT_CALLBACK_BASE_URL: !Sub 'https://${PaymentCallbackApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
       Layers:
         - !Ref CommonLayerArn
         - !Ref PaymentsLayer
@@ -887,6 +1050,9 @@ Resources:
       CodeUri: ../../src/functions/payments/
       Handler: mock_simulate.mgmt_handler
       Description: Drive a mock payment outcome
+      Environment:
+        Variables:
+          PAYMENT_CALLBACK_BASE_URL: !Sub 'https://${PaymentCallbackApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
       Layers:
         - !Ref CommonLayerArn
         - !Ref PaymentsLayer
@@ -935,3 +1101,6 @@ Outputs:
   PaymentsMgmtApiEndpoint:
     Description: Base URL of the payments management HTTP API
     Value: !Sub 'https://${PaymentsMgmtApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+  PaymentCallbackEndpoint:
+    Description: Base URL of the gateway callback API; a provider posts to /v1/payments/callbacks/{provider}
+    Value: !Sub 'https://${PaymentCallbackApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'

@@ -13,7 +13,7 @@ from response import success_response
 from rider_identity import resolve_caller_profile_id
 from validation import ValidationError, validate_tour_id
 
-from foundation import orders
+from foundation import records
 from foundation.api import json_body, payment_api_handler
 from foundation.errors import PaymentError
 from gateway.mock.scenarios import Outcome
@@ -52,7 +52,7 @@ def _order_not_found() -> PaymentError:
 
 def _drive(body: Dict[str, str]) -> Dict[str, Any]:
     adapter_for(MOCK_PROVIDER)  # 404 where the mock is not allowed
-    attempt = orders.find_attempt(body["tourId"], body["orderId"], body["attemptId"])
+    attempt = records.find_attempt(body["tourId"], body["orderId"], body["attemptId"])
     if (
         not attempt
         or attempt.get("provider") != MOCK_PROVIDER
@@ -72,7 +72,7 @@ def rider_handler(event, context):
         return deny
     body = _request(event)
     profile_id = resolve_caller_profile_id(event)
-    order = orders.find_order(body["tourId"], body["orderId"])
+    order = records.find_order(body["tourId"], body["orderId"])
     # Another rider's order looks the same as an unknown one.
     if not order or not profile_id or order.get("profileId") != profile_id:
         raise _order_not_found()
@@ -85,6 +85,6 @@ def mgmt_handler(event, context):
     if deny:
         return deny
     body = _request(event)
-    if not orders.find_order(body["tourId"], body["orderId"]):
+    if not records.find_order(body["tourId"], body["orderId"]):
         raise _order_not_found()
     return _drive(body)

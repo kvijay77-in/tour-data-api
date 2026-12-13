@@ -174,7 +174,7 @@ aws cloudformation describe-stacks \
   --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table
 ```
 
-**Existing environments: update these stacks before deploying payments.** Re-run the commands above for dev and test (non-prod account) and prod (prod account). The update adds what the nested `PaymentsStack` needs: its stack operations, the payments layer, bucket and shared tables, Scheduler schedules and their role, the mock secret seed and the matching boundary permissions.
+**Existing environments: update these stacks before deploying payments.** Re-run the commands above for dev and test (non-prod account) and prod (prod account). The update adds what the nested `PaymentsStack` needs: its stack operations, the payments layer, bucket and shared tables, Scheduler schedules and their role, the mock secret seed and the matching boundary permissions, and the reserved concurrency of the payment callback function. Update the stack again if it was last updated before the callback API was added.
 
 ## Step 4: GitHub secrets
 
@@ -318,7 +318,7 @@ All permissions are limited to the target stack's resource names (`<env>-*`), th
 | CloudFormation | Change sets (create, describe, execute, delete), describe stacks, events and resources, get template, validate; the `Serverless-2016-10-31` transform; create, update and tag the nested `<env>-PaymentsStack-*` stack | `DeleteStack`, stacks other than `<env>` and its payments nested stack |
 | S3 | SAM artifacts bucket: put/get object, list. Application buckets (`<env>-artifacts-*`, `<env>-photos-*`, `<env>-payments-data-*`): create and configure (encryption, public access block, versioning, CORS, lifecycle, notifications, policy, tags) | Reading or writing application objects, `DeleteBucket` |
 | DynamoDB | The 12 shared tables **by exact name**: create/update/describe, backups, TTL, tags. `GetItem`/`PutItem` on `<env>-AppConfig` and `<env>-NotificationRule` only, for seeding | All other item-level actions, `DeleteTable`, tour-specific tables (`<env>-TourRider-*` and so on, which only the Lambda roles create at runtime) |
-| Lambda | Functions `<env>-*`, layers `<env>-common-layer` and `<env>-payments-layer`, event source mappings for `<env>-*` functions | Functions of other stacks |
+| Lambda | Functions `<env>-*` (including their reserved concurrency), layers `<env>-common-layer` and `<env>-payments-layer`, event source mappings for `<env>-*` functions | Functions of other stacks |
 | IAM | Create/modify roles named `<env>-*` **only with this stack's permissions boundary**; attach only `AWSLambdaBasicExecutionRole`; pass roles to `lambda.amazonaws.com` only, plus `<env>-PaymentsStack-*` roles to `scheduler.amazonaws.com` | Roles without the boundary, removing the boundary (explicit deny), changing `tour-data-api-*` roles and policies including the deploy roles themselves and the boundary (explicit deny), users, access keys, OIDC providers (explicit deny), editing a role's trust policy |
 | API Gateway | HTTP APIs, stages, authorizers, routes, tags in the region (API IDs are random, so they cannot be scoped by name) | |
 | Cognito | Create user pools tagged `Project=tour-data-api`/`Environment=<env>`; modify pools carrying those tags (pool, client, group, MFA, tags) | `Admin*`, `ListUsers` (user data), `DeleteUserPool`, `DeleteGroup`, `DeleteUserPoolClient` |

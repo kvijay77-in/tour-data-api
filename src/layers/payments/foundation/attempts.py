@@ -9,9 +9,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from logger import get_logger
-from models import utc_now_iso
 
-from foundation import lookup, settings, store, timeline
+from foundation import event_bridge, lookup, records, settings, store, timeline
 from foundation.errors import PaymentError
 from foundation.ids import new_id
 from foundation.models import (
@@ -60,47 +59,6 @@ def _gateway_error() -> PaymentError:
     )
 
 
-def _attempt_update(
-    tour_id: str, attempt: Record, expected: str, changes: Record
-) -> store.Operation:
-    changes = {**changes, "updatedAt": utc_now_iso()}
-    names = {f"#{name}": name for name in changes}
-    names["#attemptStatus"] = "attemptStatus"
-    return {
-        "Update": {
-            "TableName": store.payment_table(tour_id),
-            "Key": {"orderId": attempt["orderId"], "sk": attempt["sk"]},
-            "UpdateExpression": "SET "
-            + ", ".join(f"#{name} = :{name}" for name in changes),
-            "ConditionExpression": "#attemptStatus = :expected",
-            "ExpressionAttributeNames": names,
-            "ExpressionAttributeValues": {
-                **{f":{name}": value for name, value in changes.items()},
-                ":expected": expected,
-            },
-        }
-    }
-
-
-def _order_move(
-    tour_id: str, order_id: str, expected: OrderStatus, target: OrderStatus
-) -> store.Operation:
-    return {
-        "Update": {
-            "TableName": store.payment_table(tour_id),
-            "Key": {"orderId": order_id, "sk": "ORDER"},
-            "UpdateExpression": "SET #status = :target, updatedAt = :now",
-            "ConditionExpression": "#status = :expected",
-            "ExpressionAttributeNames": {"#status": "status"},
-            "ExpressionAttributeValues": {
-                ":target": target.value,
-                ":expected": expected.value,
-                ":now": utc_now_iso(),
-            },
-        }
-    }
-
-
 def _release(
     order: Record,
     attempt: Record,
@@ -118,7 +76,9 @@ def _release(
     tour_id, order_id = order["tourId"], order["orderId"]
     current = attempt["attemptStatus"]
     operations = [
-        _order_move(tour_id, order_id, OrderStatus.IN_PROGRESS, OrderStatus.OPEN)
+        records.order_move_op(
+            tour_id, order_id, OrderStatus.IN_PROGRESS, OrderStatus.OPEN
+        )
     ]
     event_type = timeline.ATTEMPT_RELEASED
     unknown = current == AttemptStatus.UNKNOWN.value
@@ -128,7 +88,7 @@ def _release(
         changes = {"attemptStatus": status.value}
         if failure_code:
             changes["failureCode"] = failure_code
-        operations.append(_attempt_update(tour_id, attempt, current, changes))
+        operations.append(records.attempt_update_op(tour_id, attempt, current, changes))
         event_type = (
             timeline.ATTEMPT_EXPIRED
             if status == AttemptStatus.EXPIRED
@@ -194,11 +154,14 @@ def settle_active(order: Record, attempt: Record) -> bool:
         raise _gateway_error() from error
 
     if result.status == GatewayPaymentStatus.SUCCESS:
-        # Applied by the callback or the status poller, never by paying again.
-        raise PaymentError(
-            "PAYMENT_STATE_CHANGED",
-            "The payment went through and is being confirmed; reload shortly",
-        )
+        # The callback has not arrived yet: complete the payment here, never pay again.
+        outcome = event_bridge.apply_payment_event(attempt["provider"], result)
+        if outcome == event_bridge.Outcome.REFUSED:
+            raise PaymentError(
+                "PAYMENT_STATE_CHANGED",
+                "The payment went through and is being confirmed; reload shortly",
+            )
+        raise PaymentError("ALREADY_PAID", "This is already paid")
     if result.status in (GatewayPaymentStatus.FAILED, GatewayPaymentStatus.EXPIRED):
         _release(
             order,
@@ -253,7 +216,9 @@ def start(order: Record, actor: str, gateway: Optional[Gateway] = None) -> Recor
     ).to_item()
     store.commit(
         [
-            _order_move(tour_id, order_id, OrderStatus.OPEN, OrderStatus.IN_PROGRESS),
+            records.order_move_op(
+                tour_id, order_id, OrderStatus.OPEN, OrderStatus.IN_PROGRESS
+            ),
             {"Put": {"TableName": store.payment_table(tour_id), "Item": attempt}},
             timeline.event_op(
                 tour_id,
@@ -297,7 +262,9 @@ def start(order: Record, actor: str, gateway: Optional[Gateway] = None) -> Recor
     }
     store.commit(
         [
-            _attempt_update(tour_id, attempt, AttemptStatus.INITIATED.value, changes),
+            records.attempt_update_op(
+                tour_id, attempt, AttemptStatus.INITIATED.value, changes
+            ),
             lookup.provider_order_op(
                 gateway.provider,
                 session.providerOrderRef,

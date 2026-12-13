@@ -56,6 +56,7 @@ flowchart LR
     subgraph PAY[PaymentsStack]
         PL[PaymentsLayer: foundation, integration, gateway]
         APIS[PaymentsRiderApi, PaymentsMgmtApi] --> FN[Payment functions]
+        CB[PaymentCallbackApi<br/>signature, no JWT] --> FN
         FN --> PT[(PaymentLookup,<br/>PaymentReconciliation)]
         PB[(Payments data bucket)]
     end
@@ -68,7 +69,7 @@ flowchart LR
 - **Naming:** payment functions get `STACK_NAME` = the main stack name, so tour table names and IAM patterns are the same in both stacks.
 - **Modes:** the `PaymentAllowedModes` parameter fixes the gateway modes per environment. CloudFormation rules allow only `LIVE` in prod and reject `LIVE` elsewhere.
 - **Design:** see [Payments design](payments.md).
-- **APIs and data:** the nested stack has its own rider and management HTTP APIs (`PaymentsRiderApi`, `PaymentsMgmtApi`), each validating the JWT of the matching Cognito pool, the `PaymentLookup` and `PaymentReconciliation` tables, a private data bucket and the two `payments-api-endpoint` client parameters. The public gateway callback API and the schedules are added by later payment phases.
+- **APIs and data:** the nested stack has its own rider and management HTTP APIs (`PaymentsRiderApi`, `PaymentsMgmtApi`), each validating the JWT of the matching Cognito pool, the `PaymentLookup` and `PaymentReconciliation` tables, a private data bucket and the two `payments-api-endpoint` client parameters. `PaymentCallbackApi` is public and authenticated by the gateway's signature; it is throttled and its function has a reserved concurrency of 10. The schedules are added by later payment phases.
 
 ## Implementation
 

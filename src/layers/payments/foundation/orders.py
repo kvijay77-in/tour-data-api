@@ -16,7 +16,6 @@ import event_payments
 from dynamodb_utils import (
     get_item,
     get_tour_item,
-    get_tour_table,
     get_tour_table_name,
     query_items,
     query_tour_items,
@@ -30,10 +29,20 @@ from validation import (
     validate_occurrence_id,
 )
 
-from foundation import attempts, identity, rate_limit, settings, store, timeline, views
+from foundation import (
+    attempts,
+    identity,
+    rate_limit,
+    records,
+    settings,
+    store,
+    timeline,
+    views,
+)
 from foundation.errors import PaymentError
 from foundation.ids import new_id
 from foundation.models import OrderPurpose, OrderStatus, PaymentOrder
+from foundation.records import find_order, load_records, missing_table
 
 ACTIVITY_FIELDS = ("eventId", "occurrenceId", "activityId")
 _CLOSED = {
@@ -52,67 +61,11 @@ Result = Tuple[int, Dict[str, Any]]
 # ----------------------------------------------------------------------------
 
 
-def _missing_table(error: ClientError) -> bool:
-    """A tour that was never provisioned (or is archived) has no payments."""
-    return error.response["Error"]["Code"] == "ResourceNotFoundException"
-
-
-def _record(tour_id: str, order_id: str, sk: str) -> Optional[Record]:
-    try:
-        response = get_tour_table("Payment", tour_id).get_item(
-            Key={"orderId": order_id, "sk": sk}, ConsistentRead=True
-        )
-    except ClientError as error:
-        if not _missing_table(error):
-            raise
-        return None
-    return response.get("Item")
-
-
-def find_order(tour_id: str, order_id: str) -> Optional[Record]:
-    """The order record, ``None`` when unknown."""
-    return _record(tour_id, order_id, "ORDER")
-
-
-def find_attempt(tour_id: str, order_id: str, attempt_id: str) -> Optional[Record]:
-    """An attempt of the order, ``None`` when unknown."""
-    return _record(tour_id, order_id, f"ATTEMPT#{attempt_id}")
-
-
-def load_records(tour_id: str, order_id: str) -> Optional[Dict[str, Any]]:
-    """``{order, attempts, refunds}`` (oldest first), ``None`` when unknown."""
-    query = {
-        "KeyConditionExpression": "orderId = :orderId",
-        "ExpressionAttributeValues": {":orderId": order_id},
-        "ConsistentRead": True,
-    }
-    items: List[Record] = []
-    try:
-        while True:
-            page = get_tour_table("Payment", tour_id).query(**query)
-            items.extend(page["Items"])
-            if "LastEvaluatedKey" not in page:
-                break
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    except ClientError as error:
-        if not _missing_table(error):
-            raise
-    by_sk = {item["sk"]: item for item in items}
-    if "ORDER" not in by_sk:
-        return None
-    # IDs are time-ordered, so sort-key order is creation order.
-    return {
-        "order": by_sk["ORDER"],
-        "attempts": [by_sk[sk] for sk in sorted(by_sk) if sk.startswith("ATTEMPT#")],
-        "refunds": [by_sk[sk] for sk in sorted(by_sk) if sk.startswith("REFUND#")],
-    }
-
-
 def _own_records(tour_id: str, order_id: str, profile_id: str) -> Dict[str, Any]:
-    records = load_records(tour_id, order_id)
-    if not records or records["order"].get("profileId") != profile_id:
+    found = load_records(tour_id, order_id)
+    if not found or found["order"].get("profileId") != profile_id:
         raise PaymentError("PAYMENT_ORDER_NOT_FOUND", "Payment order not found", 404)
-    return records
+    return found
 
 
 def list_orders_for_participants(
@@ -130,7 +83,7 @@ def list_orders_for_participants(
                 index_name="ParticipantIndex",
             )
         except ClientError as error:
-            if not _missing_table(error):
+            if not missing_table(error):
                 raise
             return []
         found.update(
@@ -147,7 +100,7 @@ def _age(order: Record) -> Tuple[str, str]:
 
 def _views(tour_id: str, orders: List[Record]) -> List[Dict[str, Any]]:
     loaded = (load_records(tour_id, order["orderId"]) for order in orders)
-    return [views.rider_order(records) for records in loaded if records]
+    return [views.rider_order(found) for found in loaded if found]
 
 
 def get_order(tour_id: str, profile_id: str, order_id: str) -> Dict[str, Any]:
@@ -318,7 +271,7 @@ def _guarded_order(
     tour_id: str, request: Record, participant_id: str
 ) -> Optional[Record]:
     key = _guard_key(request["occurrenceId"], request["activityId"], participant_id)
-    guard = _record(tour_id, key["orderId"], key["sk"])
+    guard = records.get_record(tour_id, key["orderId"], key["sk"])
     return find_order(tour_id, guard["ownerOrderId"]) if guard else None
 
 
@@ -420,9 +373,9 @@ def _pay(
     status_code = 201
     attempt = None
     if order["status"] == OrderStatus.IN_PROGRESS.value:
-        records = load_records(tour_id, order_id)
-        active = records["attempts"][-1]
-        if attempts.settle_active(records["order"], active):
+        found = load_records(tour_id, order_id)
+        active = found["attempts"][-1]
+        if attempts.settle_active(found["order"], active):
             status_code, attempt = 200, active
         else:
             order = find_order(tour_id, order_id)

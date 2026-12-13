@@ -146,7 +146,9 @@ To prepare for payments:
 
 1. Re-provision each provisioned tour once with `PUT /v1/tours/{tourId}/provision` to create its `Payment-{tourId}` table.
 2. Give the apps the new `payments-api-endpoint` parameters ([Client app configuration](../design/client-configuration.md)).
-3. An `ADMINISTRATOR` switches payments on (`PUT /v1/payments/settings`) and enables each tour (`PUT /v1/tours/{tourId}/payments/enabled`). Taking a payment needs later payment phases.
+3. An `ADMINISTRATOR` switches payments on (`PUT /v1/payments/settings`) and enables each tour (`PUT /v1/tours/{tourId}/payments/enabled`). In `MOCK` mode a rider payment then completes through the mock gateway's callback.
+
+The stack output `PaymentCallbackEndpoint` is the base URL a gateway provider posts to (`/v1/payments/callbacks/{provider}`); enter it in the provider's dashboard when a real provider is added. The callback function reserves 10 concurrent executions per environment, and AWS refuses the deployment when that would leave the account less than its minimum of unreserved concurrency. Check *Lambda > Account settings* in a new account.
 
 ---
 
@@ -316,7 +318,7 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 
 | Resource | Count | Purpose |
 |---|---|---|
-| API Gateway (HTTP API) | 4 | Management, rider and the two payments APIs |
+| API Gateway (HTTP API) | 5 | Management, rider, the two payments APIs and the payment callback API |
 | Cognito User Pools + App Clients | 2 | Management and rider authentication (both managed by this backend) |
 | Lambda Functions | Multiple | Business logic for each API endpoint |
 | Lambda Layers | 2 | Shared utilities (all functions); payment modules (created by `PaymentsStack`) |

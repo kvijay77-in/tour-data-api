@@ -5087,6 +5087,10 @@ Resources:
 # ============================================================================
 
 Outputs:
+  PaymentCallbackEndpoint:
+    Description: Base URL of the payment gateway callback API (entered in the provider dashboard)
+    Value: !GetAtt PaymentsStack.Outputs.PaymentCallbackEndpoint
+
   ApiEndpoint:
     Description: HTTP API endpoint URL
     Value: !Sub 'https://${TourDataApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'

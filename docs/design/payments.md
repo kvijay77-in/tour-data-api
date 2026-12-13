@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities) and the rider [orders and attempts](#orders-and-attempts). There is no callback API or status poller yet, so no payment can complete. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts) and the [callback API and completion bridge](#callbacks-and-completion). There is no status poller, offline payment or refund yet; a payment completes through its callback. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -216,7 +216,7 @@ sequenceDiagram
     S-->>App: 202
 ```
 
-The callback URL comes from `PAYMENT_CALLBACK_BASE_URL`, which is set when the callback API is added (phase B7). Until then, an outcome that needs a callback is `503 PAYMENT_PROVIDER_NOT_CONFIGURED` and changes nothing.
+The callback URL comes from `PAYMENT_CALLBACK_BASE_URL`, the base URL of `PaymentCallbackApi`. The second callback of `REVERSAL` is refused until reversals are applied, so that outcome answers `502` after the payment has succeeded.
 
 ## State machines
 
@@ -294,6 +294,7 @@ Rider endpoints on `PaymentsRiderApi`, all `PAYMENT_SELF` and limited to the cal
 | Module (`foundation/`) | Holds |
 |---|---|
 | `orders` | Order rules, creation, reads and listing |
+| `records` | Order and attempt reads and status writes |
 | `attempts` | Starting an attempt and settling the one in progress |
 | `identity`, `idempotency`, `rate_limit` | Caller, `Idempotency-Key`, creation limit |
 | `timeline`, `lookup`, `store`, `views`, `ids` | Timeline entries, lookup and poller items, transactions, response shapes, identifiers |
@@ -315,21 +316,79 @@ flowchart TD
     ACT -- no --> START[new attempt, provider session]
     ACT -- yes --> Q{provider status}
     Q -- pending, unexpired --> SAME[200 with its session]
-    Q -- success --> WAIT[409 PAYMENT_STATE_CHANGED]
+    Q -- success --> DONE[complete the payment<br/>409 ALREADY_PAID]
     Q -- failed, expired<br/>or session over --> START
     START --> OK[201 order and session]
 ```
 
 - **One order per guard:** `GUARD#<occurrenceId>#<activityId>#<participantId>` holds `ownerOrderId` and is written only if absent. `occurrenceId` must belong to `eventId`, so one occurrence cannot be paid under two IDs.
 - **Lock:** the order transaction also adds the activity to the event's `paymentLockedActivityIds`, only if the definition is still the one the amount was read from. Otherwise the event is read and checked again.
-- **No second charge:** an attempt starts only on an `OPEN` order (`OPEN` → `IN_PROGRESS`, conditional). Before an attempt is replaced, the provider is asked about it; if it cannot be reached, nothing changes (`502`). An `INITIATED` attempt older than 60 seconds has no session and is marked `FAILED`.
+- **No second charge:** an attempt starts only on an `OPEN` order (`OPEN` → `IN_PROGRESS`, conditional). Before an attempt is replaced, the provider is asked about it; if it cannot be reached, nothing changes (`502`). If it reports success, the payment is [completed](#callbacks-and-completion) there and then (`409 ALREADY_PAID`), or `409 PAYMENT_STATE_CHANGED` when the result cannot be applied. An `INITIATED` attempt older than 60 seconds has no session and is marked `FAILED`.
 - **Expired session:** an attempt the provider still calls `PENDING` after `expiresAt` is marked `EXPIRED` and stays watched. An `UNKNOWN` attempt stays `UNKNOWN` until the provider gives a final answer.
 - **Provider failure:** the attempt is `FAILED` (`GATEWAY_ERROR`), the order returns to `OPEN`, and the API returns `502 PAYMENT_GATEWAY_ERROR` (`503` when the provider is not configured).
 - **Stored with a pending attempt:** `sessionPayload` on the attempt, `PORDER#<provider>#<ref>`, and `WATCH#ATTEMPT#<attemptId>` (`pendingShard` `WATCH`, `nextCheckAt` after the first poll delay, `checks`).
 - **Idempotency:** `IDEM#<profileId>#<key>` holds a fingerprint of the request and, on success, its result. A failed request releases the key; an unfinished one can be taken over after 60 seconds.
 - **Rate limit:** `RATE#<profileId>#<window start>` counts order and attempt requests in fixed windows (`riderRateLimit`). Replays are not counted.
-- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged). `from`/`to` are order statuses; the actor is the `profileId`, `SYSTEM` or `GATEWAY`.
+- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`. `from`/`to` are order statuses; the actor is the `profileId`, `SYSTEM` or `GATEWAY`.
 - **My payments:** the tours come from `RiderTours`; each is read through `ParticipantIndex` under the caller's Rider ID and pre-registration ID, then filtered by `profileId`. Tours without a `Payment` table are skipped.
+
+## Callbacks and completion
+
+`PaymentCallbackApi` is public: `POST /v1/payments/callbacks/{provider}`, no authorizer, no CORS, throttled (burst 20, rate 10). Its function, `payment_callback`, has a reserved concurrency of 10. The provider's signature is what authenticates a call.
+
+| Module (`foundation/`) | Holds |
+|---|---|
+| `callbacks` | Applies each verified event once |
+| `event_bridge` | What a payment result does to the order and the event |
+| `exceptions` | Cases that need an organizer |
+| `notify`, `metrics` | Rider notifications; CloudWatch metrics |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Gateway provider
+    participant H as payment_callback
+    participant I as integration
+    participant F as foundation
+    participant D as DynamoDB
+    G->>H: signed callback
+    H->>H: body at most 64 KB (413)
+    H->>I: verify_and_parse (404, 401, 503)
+    I-->>H: normalised events
+    loop each event
+        H->>F: handle
+        F->>D: CBEVT# already applied? then skip
+        F->>D: PORDER# reference, order and attempts
+        F->>D: one transaction
+        F->>D: CBEVT#
+        F-)F: notify (never fails the payment)
+    end
+    H-->>G: 200, or 500 to have it sent again
+```
+
+**Replays.** `CBEVT#<provider>#<eventId>` (30 days) is written after the change, so a delivery that failed half way is applied when the provider repeats it. Applying is also safe to repeat by itself: every write is conditional on what was read, and a conflict is read and decided again, up to three times.
+
+**Answers.** A result that cannot be applied (unknown reference, or an amount that differs from the attempt's) is logged, acknowledged with `200`, not remembered and changes nothing. A write that fails is `500`. A signature failure is logged without the signature and counted in the metric `PaymentCallbackSignatureFailure` (namespace `tour-data-api/Payments`, dimension `Stack`), written as an embedded metric format log line. Refund and reversal events are not applied yet and answer `500`, so they are not lost.
+
+**Success.** One `TransactWriteItems` writes the attempt (`SUCCESS`, `utr`, `maskedVpa`, `providerTxnRef`), the order, the `PTXN#` and `UTR#` references, the timeline entry, the removal of the poller's `WATCH#` item, any exception and, for an activity order, the record with the applicant status change. Notifications follow the commit.
+
+| Situation | Order | Activity record | Exception |
+|---|---|---|---|
+| `OPEN` or `IN_PROGRESS` | `PAID` | Written, `method` `PAYMENT`, recorded by `SYSTEM` | None |
+| Activity window has closed | `PAID`, `LATE_COMPLETION` | Written, `lateCompletion` | `LATE_COMPLETION` |
+| `onSuccessStatus` not allowed from the current status | `PAID` | Written, status unchanged | `STATUS_NOT_APPLIED` (`details.recordWritten` `true`) |
+| Event, occurrence or activity no longer readable | `PAID` | None | `STATUS_NOT_APPLIED` (`details.recordWritten` `false`) |
+| A record for the activity already exists | `PAID`, `DUPLICATE` | None added | `DUPLICATE_PAYMENT` |
+| Already `PAID` | Unchanged, `DUPLICATE` | None | `DUPLICATE_PAYMENT` |
+| `EXPIRED`, `CANCELLED` or `REVERSED` | Unchanged, `OVERPAID` | None | `OVERPAYMENT` |
+
+`paidPaise` grows by every successful attempt. A request order has no activity record.
+
+**Failure or expiry.** The attempt takes the result (`UNKNOWN` can only become `FAILED`). The order returns to `OPEN`, or `EXPIRED` for a request past its expiry, only when this is its newest attempt and it is `IN_PROGRESS`. A result for a successful attempt is ignored.
+
+**Exceptions** are items of `PaymentReconciliation`: `pk` `EXCEPTION#<id>`, `sk` `META`, `gsi1pk` `EXCEPTION#OPEN`, `gsi1sk` the creation time. The ID is a hash of type, tour, order and subject, so a case is raised once. They are written in the payment's transaction.
+
+**Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. Their rules are not seeded yet, so nothing reaches the rider. The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
 
 ## Activity payment flow
 
@@ -362,10 +421,8 @@ If the callback does not arrive, the status poller queries the provider and appl
 
 | Section | Phase |
 |---|---|
-| Completion bridge (the Event Engine side is in [Events](events.md#payment-activities)) | B7 |
-| Callback processing sequence | B7 |
 | Offline payment and refund sequences | B8, B9 |
-| Exceptions | B9 |
+| Listing and resolving exceptions | B9 |
 | Status poller and settlement reconciliation (with flowchart) | B10 |
 | Bank statement reconciliation (with flowchart) | B11 |
 | Security and operations | B14 |
