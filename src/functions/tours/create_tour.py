@@ -30,6 +30,7 @@ from validation import (
 from models import TourStatus, utc_now_iso
 from tour_provisioning import provision_tour_tables
 from rbac import require_permission, Permission
+from self_service_policy import apply_tour_defaults
 
 sys.path.insert(0, "/opt/python")
 
@@ -144,7 +145,7 @@ def lambda_handler(event, context):
         )
 
         if not provisioning:
-            return success_response(tour_item, status_code=201)
+            return success_response(apply_tour_defaults(tour_item), status_code=201)
 
         # Provision tour-specific tables
         created_tables = []
@@ -175,7 +176,7 @@ def lambda_handler(event, context):
             len(created_tables),
         )
 
-        return success_response(tour_item, status_code=201)
+        return success_response(apply_tour_defaults(tour_item), status_code=201)
 
     except json.JSONDecodeError:
         return bad_request_response("Invalid JSON in request body")

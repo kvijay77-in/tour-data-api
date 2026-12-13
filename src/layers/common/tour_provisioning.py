@@ -20,6 +20,7 @@ Tour-specific tables:
 - Hotel-{tourId}: Hotel master data
 - RoomAllocation-{tourId}: Per-night room allocation data
 - TourApplicant-{tourId}: Tour registration applicants (pre-registration ID)
+- Payment-{tourId}: Payment orders, attempts, refunds, reversals and timeline
 """
 
 import os
@@ -310,6 +311,49 @@ TOUR_TABLE_DEFINITIONS = {
             },
         ],
     },
+    # The indexes are sparse: only ORDER items carry their key attributes.
+    "Payment": {
+        "AttributeDefinitions": [
+            {"AttributeName": "orderId", "AttributeType": "S"},
+            {"AttributeName": "sk", "AttributeType": "S"},
+            {"AttributeName": "participantId", "AttributeType": "S"},
+            {"AttributeName": "createdAt", "AttributeType": "S"},
+            {"AttributeName": "status", "AttributeType": "S"},
+            {"AttributeName": "updatedAt", "AttributeType": "S"},
+            {"AttributeName": "activityKey", "AttributeType": "S"},
+        ],
+        "KeySchema": [
+            {"AttributeName": "orderId", "KeyType": "HASH"},
+            {"AttributeName": "sk", "KeyType": "RANGE"},
+        ],
+        "GlobalSecondaryIndexes": [
+            {
+                "IndexName": "ParticipantIndex",
+                "KeySchema": [
+                    {"AttributeName": "participantId", "KeyType": "HASH"},
+                    {"AttributeName": "createdAt", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            },
+            {
+                "IndexName": "StatusIndex",
+                "KeySchema": [
+                    {"AttributeName": "status", "KeyType": "HASH"},
+                    {"AttributeName": "updatedAt", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            },
+            {
+                "IndexName": "ActivityIndex",
+                "KeySchema": [
+                    {"AttributeName": "activityKey", "KeyType": "HASH"},
+                    {"AttributeName": "participantId", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            },
+        ],
+        "Tags": [{"Key": "feature", "Value": "payments"}],
+    },
 }
 
 
@@ -367,7 +411,7 @@ def _create_tour_table(dynamodb_client, table_type, tour_id, ignore_existing=Fal
         "KeySchema": definition["KeySchema"],
         "BillingMode": "PAY_PER_REQUEST",
         "SSESpecification": {"Enabled": True},
-        "Tags": build_tour_table_tags(tour_id),
+        "Tags": build_tour_table_tags(tour_id) + definition.get("Tags", []),
     }
 
     if definition.get("GlobalSecondaryIndexes"):

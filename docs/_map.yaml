@@ -259,6 +259,7 @@ entries:
       - "src/functions/payments/**"
       - "src/layers/payments/**"
       - "stacks/payments/**"
+      - "scripts/seed_payment_secrets.py"
       - "template.yaml#PaymentsStack"
     docs:
       - file: docs/design/payments.md

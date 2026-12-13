@@ -39,7 +39,7 @@ Path: `/tour-data-api/<env>/<app>/<name>`, where `<env>` is the stack name (`dev
 | `cognito-app-client-id` | Management app client ID (auto-created, or `CognitoAppClientId`) | Rider app client ID |
 | `payments-api-endpoint` | Payments management API base URL | Payments rider API base URL |
 
-`payments-api-endpoint` is the base URL for the [payment endpoints](api-reference.md#payments); the Cognito values are the same as for the other APIs. It is published from payments backend phase B2 and is absent until then, so apps must treat a missing value as payments off.
+`payments-api-endpoint` is the base URL for the [payment endpoints](api-reference.md#payments); the Cognito values are the same as for the other APIs. It is published by the payments nested stack and is absent from environments not yet deployed with it, so apps must treat a missing value as payments off.
 
 Contract rules:
 

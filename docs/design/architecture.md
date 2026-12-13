@@ -55,7 +55,11 @@ flowchart LR
     end
     subgraph PAY[PaymentsStack]
         PL[PaymentsLayer: foundation, integration, gateway]
+        APIS[PaymentsRiderApi, PaymentsMgmtApi] --> FN[Payment functions]
+        FN --> PT[(PaymentLookup,<br/>PaymentReconciliation)]
+        PB[(Payments data bucket)]
     end
+    FN --> SHARED
     MAIN -->|parameters: stack name, CommonLayer,<br/>table names, pool IDs, allowed modes| PAY
     PL -->|output PaymentsLayerArn| ARCH
 ```
@@ -64,7 +68,7 @@ flowchart LR
 - **Naming:** payment functions get `STACK_NAME` = the main stack name, so tour table names and IAM patterns are the same in both stacks.
 - **Modes:** the `PaymentAllowedModes` parameter fixes the gateway modes per environment. CloudFormation rules allow only `LIVE` in prod and reject `LIVE` elsewhere.
 - **Design:** see [Payments design](payments.md).
-- **Current state:** the nested stack contains the payments layer only. Its own HTTP APIs (rider, management and the public gateway callback), schedules and tables are added by later payment phases.
+- **APIs and data:** the nested stack has its own rider and management HTTP APIs (`PaymentsRiderApi`, `PaymentsMgmtApi`), each validating the JWT of the matching Cognito pool, the `PaymentLookup` and `PaymentReconciliation` tables, a private data bucket and the two `payments-api-endpoint` client parameters. The public gateway callback API and the schedules are added by later payment phases.
 
 ## Implementation
 

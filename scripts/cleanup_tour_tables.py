@@ -53,6 +53,7 @@ TOUR_TABLE_TYPES = (
     "Hotel",
     "RoomAllocation",
     "TourApplicant",
+    "Payment",
 )
 
 

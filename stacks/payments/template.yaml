@@ -97,6 +97,8 @@ Parameters:
     Default: ''
 
 Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+  HasManagementWebOrigins: !Not [!Equals [!Ref ManagementWebAllowedOrigins, '']]
   MockAllowed: !Or
     - !Equals [!Ref PaymentAllowedModes, MOCK]
     - !Equals [!Ref PaymentAllowedModes, 'MOCK,SANDBOX']
@@ -118,7 +120,470 @@ Resources:
     Metadata:
       BuildMethod: python3.14
 
+  # ============================================================================
+  # HTTP APIs (the public gateway callback API is added with the callback handler)
+  # ============================================================================
+
+  PaymentsRiderApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: Payment endpoints of the rider app
+      StageName: !Ref Environment
+      Auth:
+        DefaultAuthorizer: RiderCognitoAuthorizer
+        Authorizers:
+          RiderCognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${RiderUserPoolId}'
+              audience:
+                - !Ref RiderUserPoolClientId
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowHeaders: ['*']
+        AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+        MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+      Tags:
+        Name: !Sub '${ParentStackName}-payments-rider-api'
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourRiderApp
+        ManagedBy: SAM
+        feature: payments
+
+  PaymentsMgmtApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: Payment endpoints of the management app
+      StageName: !Ref Environment
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${MgmtUserPoolId}'
+              audience:
+                - !Ref MgmtUserPoolClientId
+      CorsConfiguration: !If
+        - HasManagementWebOrigins
+        - AllowOrigins: !Split [',', !Ref ManagementWebAllowedOrigins]
+          AllowHeaders: [Authorization, Content-Type, If-None-Match, Idempotency-Key]
+          AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+          ExposeHeaders: [ETag]
+          MaxAge: 600
+        - AllowOrigins: ['*']
+          AllowHeaders: ['*']
+          AllowMethods: [GET, POST, PUT, DELETE, OPTIONS]
+          MaxAge: 600
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+      Tags:
+        Name: !Sub '${ParentStackName}-payments-api'
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourManagement
+        ManagedBy: SAM
+        feature: payments
+
+  # ============================================================================
+  # DYNAMODB TABLES (shared by all tours; tour data is in Payment-<tourId>)
+  # ============================================================================
+
+  PaymentLookupTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ParentStackName}-PaymentLookup'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: refKey
+          AttributeType: S
+        - AttributeName: pendingShard
+          AttributeType: S
+        - AttributeName: nextCheckAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: refKey
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: PendingIndex
+          KeySchema:
+            - AttributeName: pendingShard
+              KeyType: HASH
+            - AttributeName: nextCheckAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Name
+          Value: !Sub '${ParentStackName}-PaymentLookup'
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentReconciliationTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ParentStackName}-PaymentReconciliation'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+        - AttributeName: gsi1pk
+          AttributeType: S
+        - AttributeName: gsi1sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: TypeStatusIndex
+          KeySchema:
+            - AttributeName: gsi1pk
+              KeyType: HASH
+            - AttributeName: gsi1sk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Name
+          Value: !Sub '${ParentStackName}-PaymentReconciliation'
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  # ============================================================================
+  # S3 BUCKET: bank statement uploads and settlement reports
+  # ============================================================================
+
+  PaymentsDataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub '${ParentStackName}-payments-data-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      # The management web app uploads bank statements with a presigned PUT.
+      CorsConfiguration: !If
+        - HasManagementWebOrigins
+        - CorsRules:
+            - AllowedOrigins: !Split [',', !Ref ManagementWebAllowedOrigins]
+              AllowedMethods:
+                - PUT
+              AllowedHeaders:
+                - Content-Type
+              MaxAge: 600
+        - !Ref AWS::NoValue
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAfterEightYears
+            Status: Enabled
+            ExpirationInDays: 2922
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: Name
+          Value: !Sub '${ParentStackName}-payments-data'
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentsDataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref PaymentsDataBucket
+      PolicyDocument:
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt PaymentsDataBucket.Arn
+              - !Sub '${PaymentsDataBucket.Arn}/*'
+            Condition:
+              Bool:
+                'aws:SecureTransport': false
+
+  # ============================================================================
+  # CLIENT APP CONFIGURATION (docs/design/client-configuration.md; public values only)
+  # ============================================================================
+
+  ClientConfigRiderPaymentsApiEndpointParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/tour-data-api/${ParentStackName}/rider/payments-api-endpoint'
+      Description: Payments rider HTTP API base URL
+      Type: String
+      Tier: Standard
+      Value: !Sub 'https://${PaymentsRiderApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+      Tags:
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourRiderApp
+        ManagedBy: SAM
+        feature: payments
+
+  ClientConfigMgmtPaymentsApiEndpointParam:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/tour-data-api/${ParentStackName}/mgmt/payments-api-endpoint'
+      Description: Payments management HTTP API base URL
+      Type: String
+      Tier: Standard
+      Value: !Sub 'https://${PaymentsMgmtApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+      Tags:
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourManagement
+        ManagedBy: SAM
+        feature: payments
+
+  # ============================================================================
+  # FUNCTIONS
+  # ============================================================================
+
+  GetPaymentConfigRiderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_config.lambda_handler
+      Description: Payment switch and mode for the rider app
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsRiderApi
+            Path: /v1/payments/config
+            Method: GET
+
+  GetPaymentConfigMgmtFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_config.lambda_handler
+      Description: Payment switch and mode for the management app
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/config
+            Method: GET
+
+  GetPaymentSettingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_settings.lambda_handler
+      Description: Read the payment settings
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/settings
+            Method: GET
+
+  PutPaymentSettingsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: put_payment_settings.lambda_handler
+      Description: Update the payment settings
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/settings
+            Method: PUT
+
+  GetPaymentMerchantFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_merchant.lambda_handler
+      Description: Read the merchant account and credential status
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # Credential status (parameter names only). No resource-level scoping exists.
+            - Effect: Allow
+              Action: ssm:DescribeParameters
+              Resource: '*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/merchant
+            Method: GET
+
+  PutPaymentMerchantFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: put_payment_merchant.lambda_handler
+      Description: Update the merchant account
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # Credential status (parameter names only). No resource-level scoping exists.
+            - Effect: Allow
+              Action: ssm:DescribeParameters
+              Resource: '*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/merchant
+            Method: PUT
+
+  SetTourPaymentsEnabledFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: set_tour_payments_enabled.lambda_handler
+      Description: Switch payments on or off for a tour
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/enabled
+            Method: PUT
+
 Outputs:
   PaymentsLayerArn:
     Description: Payments layer version, attached to ArchiveTourFunction by the main stack
     Value: !Ref PaymentsLayer
+  PaymentsRiderApiEndpoint:
+    Description: Base URL of the payments rider HTTP API
+    Value: !Sub 'https://${PaymentsRiderApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'
+  PaymentsMgmtApiEndpoint:
+    Description: Base URL of the payments management HTTP API
+    Value: !Sub 'https://${PaymentsMgmtApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}'

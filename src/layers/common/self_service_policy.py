@@ -134,8 +134,8 @@ def activity_self_service_allowed(
 def apply_tour_defaults(tour: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Return the tour with its read-time defaults applied.
 
-    ``selfQuitRidingAllowed`` is always present (missing -> false), and
-    ``registrationOpen`` is reported false unless the tour is ``OPEN``.
+    ``selfQuitRidingAllowed`` and ``paymentsEnabled`` are always present
+    (missing -> false), and ``registrationOpen`` is reported false unless the tour is ``OPEN``.
     """
     if tour is None:
         return None
@@ -143,6 +143,7 @@ def apply_tour_defaults(tour: Optional[Dict[str, Any]]) -> Optional[Dict[str, An
     result["selfQuitRidingAllowed"] = (
         _explicit_bool(tour.get("selfQuitRidingAllowed")) is True
     )
+    result["paymentsEnabled"] = _explicit_bool(tour.get("paymentsEnabled")) is True
     if "registrationOpen" in result and result.get("status") != TourStatus.OPEN.value:
         result["registrationOpen"] = False
     return result

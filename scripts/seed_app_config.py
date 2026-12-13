@@ -2,15 +2,29 @@
 """Seed AppConfig table with platform defaults."""
 
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 
 import boto3
 from botocore.exceptions import ClientError
 
+# Payment defaults are shared with the payments layer.
+sys.path.insert(
+    0, os.path.join(os.path.dirname(__file__), "..", "src", "layers", "payments")
+)
+
+# pylint: disable=wrong-import-position
+from foundation.defaults import (  # noqa: E402
+    BANK_CSV_FORMAT_DEFAULT,
+    SETTINGS_DEFAULTS,
+    default_mode,
+)
+
 # All seeded configs are insert-only: seeded once, never overwritten if already present.
 INSERT_ONLY_CONFIG_TYPES = {
     "ARTIFACTS",
+    "BANK_CSV_FORMAT",
     "HOTEL_CSV_FILE",
     "HOTEL_UPLOAD",
     "ID_CODE_FORMAT",
@@ -18,6 +32,7 @@ INSERT_ONLY_CONFIG_TYPES = {
     "ID_SEQUENCE",
     "LOV",
     "NOTIFICATION",
+    "PAYMENT",
     "RIDER_PROFILE_ATTRIBUTE",
     "RIDER_PROFILE_SECTION",
 }
@@ -285,7 +300,38 @@ def _build_profile_attributes(now, updated_by):
     return items
 
 
-def build_seed_items(updated_by):
+def _build_payment_items(now, updated_by, environment):
+    """Payment settings and the default bank statement format (insert-only)."""
+    entries = [
+        (
+            "PAYMENT",
+            "SETTINGS",
+            "Payment settings",
+            {**SETTINGS_DEFAULTS, "mode": default_mode(environment)},
+        ),
+        (
+            "BANK_CSV_FORMAT",
+            "DEFAULT",
+            "Default bank statement CSV format",
+            BANK_CSV_FORMAT_DEFAULT,
+        ),
+    ]
+    return [
+        {
+            "configType": config_type,
+            "configId": config_id,
+            "enabled": True,
+            "description": description,
+            "version": 1,
+            "updatedAt": now,
+            "updatedBy": updated_by,
+            "config": config,
+        }
+        for config_type, config_id, description, config in entries
+    ]
+
+
+def build_seed_items(updated_by, environment="dev"):
     now = utc_now_iso()
 
     items = [
@@ -2604,6 +2650,7 @@ def build_seed_items(updated_by):
 
     items.extend(_build_profile_sections(now, updated_by))
     items.extend(_build_profile_attributes(now, updated_by))
+    items.extend(_build_payment_items(now, updated_by, environment))
 
     return items
 
@@ -2732,7 +2779,9 @@ def _dry_run(table, items, force_profile_config):
 def main():
     args = parse_args()
 
-    items = build_seed_items(args.updated_by)
+    # Stacks are named after their environment: <env>-AppConfig.
+    environment = args.table_name.removesuffix("-AppConfig")
+    items = build_seed_items(args.updated_by, environment)
     try:
         items = select_items(items, args.config_type, args.config_ids)
     except ValueError as exc:

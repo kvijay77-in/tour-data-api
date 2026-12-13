@@ -20,7 +20,7 @@ from moto import mock_aws
 import sys
 sys.path.insert(0, 'src/layers/common')
 
-from rbac import Permission
+from rbac import Permission, get_user_permissions
 from tests.fixtures.mock_data import (
     MOCK_TOUR_ID, MOCK_TOURS, MOCK_TOUR_RIDERS, MOCK_RIDES,
     MOCK_RIDER_PROFILES, MOCK_CHECKINS
@@ -250,7 +250,7 @@ class TestGroupPermissionsMapping:
     def test_administrator_has_all_permissions(self):
         from rbac import GROUP_PERMISSIONS, Permission
         admin_perms = set(GROUP_PERMISSIONS['ADMINISTRATOR'])
-        assert admin_perms == set(Permission) - {Permission.SELF_CHECKIN}
+        assert admin_perms == set(Permission) - {Permission.SELF_CHECKIN, Permission.PAYMENT_SELF}
 
     def test_self_checkin_is_rider_only(self):
         from rbac import GROUP_PERMISSIONS, Permission
@@ -320,7 +320,7 @@ class TestGetUserPermissions:
         from rbac import get_user_permissions, Permission
         event = _make_event(groups=['ADMINISTRATOR'])
         perms = get_user_permissions(event)
-        assert perms == set(Permission) - {Permission.SELF_CHECKIN}
+        assert perms == set(Permission) - {Permission.SELF_CHECKIN, Permission.PAYMENT_SELF}
 
     def test_super_user_gets_pit_stop_manage(self):
         from rbac import get_user_permissions, Permission
@@ -1453,3 +1453,28 @@ class TestGetCurrentUserGroups:
             response = get_current_user.lambda_handler(event, None)
             body = json.loads(response['body'])
             assert body['data']['emailVerified'] is False
+
+
+@pytest.mark.parametrize(
+    "group, expected",
+    [
+        ("ADMINISTRATOR", {"VIEW", "MANAGE", "REFUND", "RECONCILE"}),
+        ("SUPER_USER", {"VIEW"}),
+        ("RIDER", {"SELF"}),
+        ("HOTEL_STAFF", set()),
+        ("GUEST", set()),
+        ("PS_1_USER", set()),
+    ],
+)
+def test_payment_permission_mapping(group, expected):
+    event = {
+        "requestContext": {
+            "authorizer": {"jwt": {"claims": {"cognito:groups": group}}}
+        }
+    }
+    granted = {
+        permission.value.removeprefix("PAYMENT_")
+        for permission in get_user_permissions(event)
+        if permission.value.startswith("PAYMENT_")
+    }
+    assert granted == expected

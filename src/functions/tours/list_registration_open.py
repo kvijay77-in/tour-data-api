@@ -10,6 +10,7 @@ from handler_utils import api_handler
 from models import TourStatus
 from rbac import Permission, require_permission
 from response import success_response
+from self_service_policy import apply_tour_defaults
 
 sys.path.insert(0, "/opt/python")
 
@@ -38,7 +39,10 @@ def lambda_handler(event, context):
         index_name="StatusIndex",
     )
     tours = [
-        {field: item[field] for field in SUMMARY_FIELDS if item.get(field) is not None}
+        {
+            **{f: item[f] for f in SUMMARY_FIELDS if item.get(f) is not None},
+            "paymentsEnabled": apply_tour_defaults(item)["paymentsEnabled"],
+        }
         for item in items
         if item.get("registrationOpen") is True and item.get("provisionedAt")
     ]

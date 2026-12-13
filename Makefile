@@ -1,6 +1,6 @@
 .PHONY: help install install-dev install-sam build validate deploy deploy-dev deploy-test deploy-env guard-env \
 	local-api sync test test-ci test-coverage logs logs-function logs-tail clean delete cleanup-tour-tables \
-	seed-app-config seed-notification-rules setup-notification-push invoke package lint format format-check check \
+	seed-app-config seed-notification-rules seed-payment-secrets setup-notification-push invoke package lint format format-check check \
 	provision-tour generate-test-data all check-config dev-test-setup
 
 # Auto-detect Python: prefer project venv, then system python3/python
@@ -63,7 +63,8 @@ guard-env: # Validate ENV and refuse prod deployments outside GitHub Actions (wh
 deploy-env: guard-env build # Build, deploy and seed (usage: make deploy-env ENV=dev|test|prod)
 	@ACCOUNT_ID=$$(aws sts get-caller-identity --query Account --output text) || exit 1; \
 	sam deploy --config-env $(SAM_CONFIG_ENV) --s3-bucket tour-data-api-sam-$(ENV)-$$ACCOUNT_ID $(SAM_DEPLOY_FLAGS) || exit $$?; \
-	$(MAKE) seed-app-config STACK_NAME=$(ENV) && $(MAKE) seed-notification-rules STACK_NAME=$(ENV)
+	$(MAKE) seed-app-config STACK_NAME=$(ENV) && $(MAKE) seed-notification-rules STACK_NAME=$(ENV) || exit $$?; \
+	if [ "$(ENV)" != "prod" ]; then $(MAKE) seed-payment-secrets STACK_NAME=$(ENV); fi
 
 deploy-dev: ## Build, deploy to dev and seed AppConfig/NotificationRule
 	@$(MAKE) deploy-env ENV=dev
@@ -135,6 +136,11 @@ seed-app-config: ## Seed AppConfig table defaults (usage: make seed-app-config [
 seed-notification-rules: ## Seed NotificationRule table defaults
 	$(PYTHON) scripts/seed_notification_rules.py \
 		--table-name $(or $(STACK_NAME),dev)-NotificationRule \
+		--region $(or $(REGION),ap-south-1)
+
+seed-payment-secrets: ## Create the mock payment gateway secret, dev/test only (usage: make seed-payment-secrets [STACK_NAME=dev] [REGION=ap-south-1])
+	$(PYTHON) scripts/seed_payment_secrets.py \
+		--stack-name $(or $(STACK_NAME),dev) \
 		--region $(or $(REGION),ap-south-1)
 
 setup-notification-push: ## Configure SSM Expo tokens and optional notification seeds

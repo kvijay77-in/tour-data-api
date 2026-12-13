@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Only the nested stack and the empty payments layer are built. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, and the [setup APIs](#setup-apis-and-configuration-storage). Nothing takes a payment yet. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -79,6 +79,8 @@ erDiagram
 
 Identifiers (`ord_`, `att_`, `rfd_`, `exc_`, `upl_`, `stl_`) are time-ordered and ULID-like, generated with the standard library.
 
+The `Payment-{tourId}` records are defined in `foundation/models.py`. The indexes must hold orders only, so attempts, refunds and reversals store their status as `attemptStatus`, `refundStatus` and `reversalStatus`.
+
 ### Configuration
 
 `PAYMENT/SETTINGS` (seeded insert-only):
@@ -100,6 +102,21 @@ Identifiers (`ord_`, `att_`, `rfd_`, `exc_`, `upl_`, `stl_`) are time-ordered an
 `PAYMENT/MERCHANT` (not seeded): `merchantId`, `displayName`, `payeeVpa`, `settlementAccountMasked`, `provider`, `contactName`, `contactEmail`, `contactPhone`, `updatedAt`, `updatedBy`.
 
 `BANK_CSV_FORMAT/DEFAULT` (seeded, never overwritten once edited): column headers `date`, `transaction type`, `description`, `debit amount`, `credit amount`; header row 0; delimiter `,`; dates `DD/MM/YYYY` or `YYYY-MM-DD`; decimal separator `.`; reference patterns for UTR and settlement ID; maximum 5 MB.
+
+## Setup APIs and configuration storage
+
+| Handler (`src/functions/payments/`) | Route | API | Access |
+|---|---|---|---|
+| `get_payment_config` | `GET /v1/payments/config` | Rider, Mgmt | Signed in |
+| `get_payment_settings`, `put_payment_settings` | `GET`/`PUT /v1/payments/settings` | Mgmt | `PAYMENT_MANAGE` |
+| `get_payment_merchant`, `put_payment_merchant` | `GET`/`PUT /v1/payments/merchant` | Mgmt | `PAYMENT_MANAGE` |
+| `set_tour_payments_enabled` | `PUT /v1/tours/{tourId}/payments/enabled` | Mgmt | `PAYMENT_MANAGE` |
+
+- **Storage:** `AppConfig` items `PAYMENT/SETTINGS` and `PAYMENT/MERCHANT` hold the values in `config`, with `version`, `updatedAt`, `updatedBy` and the last 20 previous values in `history[]`. A save is conditional on the version it was built from.
+- **Audit:** every change writes a `payment_audit` log line with the actor and the names of the changed fields, never their values.
+- **Privacy:** `GET /v1/config` never returns the `PAYMENT` or `BANK_CSV_FORMAT` types. Function roles read and write only the `PAYMENT` partition of `AppConfig`.
+- **Credential status:** `integration/secrets.py` lists parameter names with `ssm:DescribeParameters` and never reads a value. The provider is `mock` in `MOCK` mode, otherwise the merchant's `provider`; `mock` needs `callback-secret`, a real provider `api-key-id`, `api-key-secret` and `callback-secret`.
+- **Mock secret:** `scripts/seed_payment_secrets.py` creates it once in dev and test and never prints or overwrites it.
 
 ## State machines
 

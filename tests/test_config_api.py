@@ -297,3 +297,28 @@ def test_get_config_etag_not_modified(app_config_mock):
     second_response = lambda_handler(_event(headers={'If-None-Match': etag}), None)
     assert second_response['statusCode'] == 304
     assert second_response['headers']['ETag'] == etag
+
+
+@pytest.mark.parametrize('query', [None, 'PAYMENT', 'BANK_CSV_FORMAT', 'PAYMENT,ARTIFACTS'])
+def test_payment_config_is_never_returned(app_config_mock, query):
+    import dynamodb_utils
+    dynamodb_utils.TABLES = {}
+    dynamodb_utils.dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
+    table = dynamodb_utils.dynamodb.Table('test-app-config-table')
+    for config_type, config_id in (('PAYMENT', 'MERCHANT'), ('BANK_CSV_FORMAT', 'DEFAULT')):
+        table.put_item(Item={
+            'configType': config_type,
+            'configId': config_id,
+            'enabled': True,
+            'config': {},
+        })
+
+    from get_config import lambda_handler
+
+    response = lambda_handler(
+        _event(query={'configType': query} if query else None, groups=['RIDER']), None
+    )
+
+    items = json.loads(response['body']).get('data', {}).get('items', [])
+    assert not {item['configType'] for item in items} & {'PAYMENT', 'BANK_CSV_FORMAT'}
+    assert response['statusCode'] == (404 if query in ('PAYMENT', 'BANK_CSV_FORMAT') else 200)

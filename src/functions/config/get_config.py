@@ -13,6 +13,8 @@ Query parameters:
 Notes:
 - includeDisabled is intentionally out of scope.
 - Read access requires authenticated users with READ permission.
+- Payment configuration is never returned: every signed-in user can call this API, and
+  the payment APIs (PaymentsStack) apply their own permissions.
 """
 
 import sys
@@ -37,6 +39,9 @@ from profile_schema import get_definitions_version
 sys.path.insert(0, "/opt/python")
 
 logger = get_logger(__name__)
+
+# AppConfig types served only by the permission-checked payment APIs.
+PRIVATE_CONFIG_TYPES = frozenset({"PAYMENT", "BANK_CSV_FORMAT"})
 
 
 def _parse_config_types(raw_value: str) -> List[str]:
@@ -69,6 +74,8 @@ def _parse_config_types(raw_value: str) -> List[str]:
 def _query_enabled_by_type(config_types: List[str]):
     items = []
     for config_type in config_types:
+        if config_type in PRIVATE_CONFIG_TYPES:
+            continue
         typed_items = query_items(
             table_name_env="APP_CONFIG_TABLE",
             key_condition_expression="configType = :ct",
@@ -80,11 +87,14 @@ def _query_enabled_by_type(config_types: List[str]):
 
 
 def _query_all_enabled():
-    return scan_items(
+    items = scan_items(
         table_name_env="APP_CONFIG_TABLE",
         filter_expression="enabled = :enabled",
         expression_values={":enabled": True},
     )
+    return [
+        item for item in items if item.get("configType") not in PRIVATE_CONFIG_TYPES
+    ]
 
 
 @api_handler("Failed to retrieve config")

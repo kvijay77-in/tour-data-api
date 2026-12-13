@@ -102,6 +102,8 @@ class CheckInMethod(str, Enum):
 # Method value stored on rider-made check-ins and event activity records.
 # Only the Rider API self-service endpoints may write it.
 SELF_SERVICE_METHOD = CheckInMethod.SELF_SERVICE.value
+# Method of an activity record written by a successful online payment.
+PAYMENT_METHOD = "PAYMENT"
 
 
 class CheckInStatus(str, Enum):
@@ -276,6 +278,7 @@ TOUR_TABLE_TYPES = [
     "Hotel",
     "RoomAllocation",
     "TourApplicant",
+    "Payment",
 ]
 
 
@@ -359,6 +362,7 @@ class Tour:
     description: Optional[str] = None
     provisionedAt: Optional[str] = None
     archivedAt: Optional[str] = None
+    paymentsEnabled: Optional[bool] = None
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)
 
@@ -653,6 +657,7 @@ class ActivityDefinition:
     opensOn: Optional[str] = None
     closesOn: Optional[str] = None
     notifyOnRecordRuleId: Optional[str] = None
+    payment: Optional[Dict[str, Any]] = None
 
     _OPTIONAL_FIELDS = (
         "selfServiceAllowed",
@@ -663,6 +668,7 @@ class ActivityDefinition:
         "opensOn",
         "closesOn",
         "notifyOnRecordRuleId",
+        "payment",
     )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -690,6 +696,7 @@ class EventDefinition:
     participantScope: str = ParticipantScope.TOUR_RIDER.value
     startDate: Optional[str] = None
     endDate: Optional[str] = None
+    paymentLockedAt: Optional[str] = None
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)
     updatedBy: Optional[str] = None
@@ -785,6 +792,8 @@ class EventActivityRecord:
     statusBefore: Optional[str] = None
     statusAfter: Optional[str] = None
     allocatedRiderId: Optional[str] = None
+    paymentOrderId: Optional[str] = None
+    lateCompletion: Optional[bool] = None
     createdAt: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> Dict[str, Any]:

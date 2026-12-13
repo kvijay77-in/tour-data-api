@@ -114,3 +114,30 @@ def test_payment_modes_are_restricted_per_environment():
         MAIN["Parameters"]["PaymentAllowedModes"]["AllowedValues"]
         == PAYMENTS["Parameters"]["PaymentAllowedModes"]["AllowedValues"]
     )
+
+
+def test_b2_routes_are_on_the_payment_apis():
+    routes = {
+        (event["Properties"]["ApiId"], event["Properties"]["Method"], event["Properties"]["Path"])
+        for resource in PAYMENTS["Resources"].values()
+        if resource["Type"] == "AWS::Serverless::Function"
+        for event in resource["Properties"]["Events"].values()
+    }
+    assert routes == {
+        ("PaymentsRiderApi", "GET", "/v1/payments/config"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/config"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/settings"),
+        ("PaymentsMgmtApi", "PUT", "/v1/payments/settings"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/merchant"),
+        ("PaymentsMgmtApi", "PUT", "/v1/payments/merchant"),
+        ("PaymentsMgmtApi", "PUT", "/v1/tours/{tourId}/payments/enabled"),
+    }
+
+
+def test_app_config_access_is_limited_to_the_payment_items():
+    for name, resource in PAYMENTS["Resources"].items():
+        for policy in resource.get("Properties", {}).get("Policies", []):
+            for statement in _policy_statements(policy):
+                if "AppConfigTableName" in str(statement["Resource"]):
+                    condition = statement["Condition"]["ForAllValues:StringEquals"]
+                    assert condition["dynamodb:LeadingKeys"] == ["PAYMENT"], name

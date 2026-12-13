@@ -80,7 +80,10 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_self_service_policy.py` | Ride self-service precedence and the event gate model (including staff-only effects) |
 | `test_self_service_routes.py` | SAM route and API assignment checks |
 | `test_payments_layer_packaging.py` | No dependency or Lambda runtime package collides with `foundation`, `integration` or `gateway`; the common layer does not import them |
-| `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules |
+| `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit |
+| `test_payments_settings.py` | Payment settings, switch and cache, merchant validation, credential status, per-tour enable, and their APIs |
+| `test_payments_models.py` | `Payment` table items and sparse indexes |
+| `test_seed_payment_secrets.py` | Mock gateway secret: created once, never printed, refused for prod |
 
 Shared fixtures are in `conftest.py`; reusable test data is in `fixtures/mock_data.py`. AWS interactions in tests use moto's `mock_aws` context.
 

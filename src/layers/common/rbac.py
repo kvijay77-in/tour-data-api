@@ -34,6 +34,10 @@ Permission → Group mapping (current default):
     SELF_CHECKIN      |      ❌       |     ❌     |      ❌      |     ❌      |   ❌  |   ✅
     EVENT_OCCURRENCE_MANAGE / EVENT_REGISTRATION_MANAGE
                       |      ✅       |     ✅     |      ❌      |     ❌      |   ❌  |   ❌
+    PAYMENT_VIEW      |      ✅       |     ✅     |      ❌      |     ❌      |   ❌  |   ❌
+    PAYMENT_MANAGE / PAYMENT_REFUND / PAYMENT_RECONCILE
+                      |      ✅       |     ❌     |      ❌      |     ❌      |   ❌  |   ❌
+    PAYMENT_SELF      |      ❌       |     ❌     |      ❌      |     ❌      |   ❌  |   ✅
 """
 
 import json
@@ -121,6 +125,21 @@ class Permission(str, Enum):
     PERSONAL_CODE_MANAGE = "PERSONAL_CODE_MANAGE"
     """Search rider profiles and set or clear their personal code."""
 
+    PAYMENT_VIEW = "PAYMENT_VIEW"
+    """View payment dashboards, orders, timelines and exports."""
+
+    PAYMENT_MANAGE = "PAYMENT_MANAGE"
+    """Payment requests, offline payments, settings, merchant and per-tour enable."""
+
+    PAYMENT_REFUND = "PAYMENT_REFUND"
+    """Refund a payment."""
+
+    PAYMENT_RECONCILE = "PAYMENT_RECONCILE"
+    """Settlements, bank statement uploads, bank formats and matching."""
+
+    PAYMENT_SELF = "PAYMENT_SELF"
+    """Rider API only: a rider pays and reads their own payments."""
+
 
 # ============================================================================
 # GROUP → PERMISSION MAPPING
@@ -151,6 +170,10 @@ GROUP_PERMISSIONS: Dict[str, List[Permission]] = {
         Permission.EVENT_REGISTRATION_MANAGE,
         Permission.APPLICANT_MANAGE,
         Permission.PERSONAL_CODE_MANAGE,
+        Permission.PAYMENT_VIEW,
+        Permission.PAYMENT_MANAGE,
+        Permission.PAYMENT_REFUND,
+        Permission.PAYMENT_RECONCILE,
     ],
     "SUPER_USER": [
         Permission.READ,
@@ -165,6 +188,7 @@ GROUP_PERMISSIONS: Dict[str, List[Permission]] = {
         Permission.HOTEL_ALLOC_MANAGE,
         Permission.EVENT_REGISTRATION_MANAGE,
         Permission.APPLICANT_MANAGE,
+        Permission.PAYMENT_VIEW,
     ],
     "HOTEL_STAFF": [
         Permission.READ,
@@ -179,6 +203,7 @@ GROUP_PERMISSIONS: Dict[str, List[Permission]] = {
         Permission.READ,
         Permission.RIDER_SELF_UPDATE,
         Permission.SELF_CHECKIN,
+        Permission.PAYMENT_SELF,
     ],
 }
 

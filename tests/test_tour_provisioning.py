@@ -144,7 +144,7 @@ class TestProvisionTourTables:
             MOCK_TOUR_ID,
             ignore_existing=True,
         )
-        assert len(created) == 14
+        assert len(created) == 15
 
         # Verify table names
         expected_prefix = f"{MOCK_STACK_NAME}-"
@@ -174,6 +174,7 @@ class TestProvisionTourTables:
             f"{MOCK_STACK_NAME}-Hotel-{MOCK_TOUR_ID}",
             f"{MOCK_STACK_NAME}-RoomAllocation-{MOCK_TOUR_ID}",
             f"{MOCK_STACK_NAME}-TourApplicant-{MOCK_TOUR_ID}",
+            f"{MOCK_STACK_NAME}-Payment-{MOCK_TOUR_ID}",
         ]
         assert sorted(created) == sorted(expected_names)
 
@@ -251,3 +252,24 @@ class TestProvisionTourTables:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+def test_payment_table_is_provisioned_with_sparse_indexes_and_feature_tag(
+    dynamodb_client_mock,
+):
+    """Payment is the 15th tour table and carries the payments cost tag."""
+    assert len(TOUR_TABLE_TYPES) == 15
+    name = create_tour_table(dynamodb_client_mock, 'Payment', MOCK_TOUR_ID)
+    table = dynamodb_client_mock.describe_table(TableName=name)['Table']
+    assert [k['AttributeName'] for k in table['KeySchema']] == ['orderId', 'sk']
+    indexes = {
+        index['IndexName']: [k['AttributeName'] for k in index['KeySchema']]
+        for index in table['GlobalSecondaryIndexes']
+    }
+    assert indexes == {
+        'ParticipantIndex': ['participantId', 'createdAt'],
+        'StatusIndex': ['status', 'updatedAt'],
+        'ActivityIndex': ['activityKey', 'participantId'],
+    }
+    tags = dynamodb_client_mock.list_tags_of_resource(ResourceArn=table['TableArn'])
+    assert {'Key': 'feature', 'Value': 'payments'} in tags['Tags']

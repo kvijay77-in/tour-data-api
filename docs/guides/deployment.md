@@ -134,6 +134,20 @@ sam deploy --config-env test --s3-bucket tour-data-api-sam-test-<account-id>
 
 > **Before the first deployment that includes `PaymentsStack`:** update the deploy-access stack of that environment ([Step 3](aws-deploy-access-setup.md#step-3-deploy-access-stacks)). Without it the deployment is denied, and a partly created nested stack can only be removed by an administrator.
 
+After the deployment, `make deploy-env` also runs `scripts/seed_payment_secrets.py` for dev and test. It creates the mock gateway's signing secret `/<env>/payments/mock/callback-secret` (SSM SecureString) once, never overwrites or prints it, skips stacks that do not allow `MOCK`, and refuses prod. Run it by hand after a plain `sam deploy`:
+
+```bash
+make seed-payment-secrets STACK_NAME=dev
+```
+
+The `AppConfig` seed adds `PAYMENT/SETTINGS` (payments off; mode `MOCK` in dev and test, `LIVE` in prod) and `BANK_CSV_FORMAT/DEFAULT`, insert-only.
+
+To prepare for payments:
+
+1. Re-provision each provisioned tour once with `PUT /v1/tours/{tourId}/provision` to create its `Payment-{tourId}` table.
+2. Give the apps the new `payments-api-endpoint` parameters ([Client app configuration](../design/client-configuration.md)).
+3. An `ADMINISTRATOR` switches payments on (`PUT /v1/payments/settings`) and enables each tour (`PUT /v1/tours/{tourId}/payments/enabled`). Taking a payment needs later payment phases.
+
 ---
 
 ## Environments Explained
@@ -296,21 +310,22 @@ Packages the application code:
 
 ### Stage 3: Deploy to AWS (~3-5 min)
 
-Creates or updates all required resources in your AWS account, then seeds the `AppConfig` and `NotificationRule` defaults and prints the API endpoints.
+Creates or updates all required resources in your AWS account, then seeds the `AppConfig` and `NotificationRule` defaults (and, in dev and test, the mock payment secret) and prints the API endpoints.
 
 **First deployment creates:**
 
 | Resource | Count | Purpose |
 |---|---|---|
-| API Gateway (HTTP API) | 1 | Receives requests from your apps |
+| API Gateway (HTTP API) | 4 | Management, rider and the two payments APIs |
 | Cognito User Pools + App Clients | 2 | Management and rider authentication (both managed by this backend) |
 | Lambda Functions | Multiple | Business logic for each API endpoint |
 | Lambda Layers | 2 | Shared utilities (all functions); payment modules (created by `PaymentsStack`) |
 | Nested stack | 1 | `PaymentsStack` ([Architecture](../design/architecture.md#payments-stack)) |
 | DynamoDB Tables (shared) | 10 | RiderProfile, RiderTours, RiderCognitoUser, TourMaster, AppConfig, NotificationRule, RiderNotification, MgmtNotification, RiderPushDevice, MgmtPushDevice |
-| S3 Buckets | 2 | Private rider photos and tour artifacts/uploads |
+| DynamoDB Tables (payments) | 2 | PaymentLookup, PaymentReconciliation |
+| S3 Buckets | 3 | Private rider photos, tour artifacts/uploads, and payment statements/reports |
 | SQS Queue (DLQ) | 1 | Push sender event-source failure destination |
-| SSM Parameters | 8 | Public app connection values under `/tour-data-api/<env>/mgmt/` and `/rider/` ([Client app configuration](../design/client-configuration.md)) |
+| SSM Parameters | 10 | Public app connection values under `/tour-data-api/<env>/mgmt/` and `/rider/` ([Client app configuration](../design/client-configuration.md)) |
 | IAM Roles | Multiple | Security permissions per function |
 | CloudWatch Log Groups | Multiple | Monitoring and debugging logs |
 | JWT Authorizer | 1 | Validates user login tokens |
@@ -330,6 +345,7 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 - `Hotel-{tourId}` — Hotel master data
 - `RoomAllocation-{tourId}` — Per-night rider room allocations
 - `TourApplicant-{tourId}` — Tour registration applicants
+- `Payment-{tourId}` — Payment orders, attempts, refunds, reversals and timeline
 
 When a tour is archived, these tables can be exported and deleted to save costs.
 
@@ -378,7 +394,7 @@ make provision-tour \
   ENV=prod
 ```
 
-The script creates the Tour record in the shared TourMaster table and provisions 14 tour-specific DynamoDB tables (TourRider, Ride, CheckIn, User, Notification, NotificationArchive, Artifacts, Event, EventOccurrence, EventActivityLogs, EventRegistration, Hotel, RoomAllocation, TourApplicant).
+The script creates the Tour record in the shared TourMaster table and provisions 15 tour-specific DynamoDB tables (TourRider, Ride, CheckIn, User, Notification, NotificationArchive, Artifacts, Event, EventOccurrence, EventActivityLogs, EventRegistration, Hotel, RoomAllocation, TourApplicant, Payment).
 
 It also looks up the stack's `PushSenderFunction` and connects the `Notification-{tourId}` table stream to it so tour notifications are pushed. Your AWS credentials need `cloudformation:DescribeStackResource`, `lambda:ListEventSourceMappings` and `lambda:CreateEventSourceMapping`. If the lookup fails, the script prints a warning; fix it later with `PUT /v1/tours/{tourId}/provision` (see [Notification Push Setup → step 6](#6-connect-existing-tours-to-push-sender)).
 
@@ -400,7 +416,7 @@ curl -X POST https://<api-url>/v1/tours \
   }'
 ```
 
-By default, `POST /v1/tours` creates only the TourMaster record. To provision the 14 tour-specific DynamoDB tables in the same request, include `"provisioning": true`. The `provisioning` request attribute is not stored in TourMaster.
+By default, `POST /v1/tours` creates only the TourMaster record. To provision the 15 tour-specific DynamoDB tables in the same request, include `"provisioning": true`. The `provisioning` request attribute is not stored in TourMaster.
 
 ```bash
 curl -X POST https://<api-url>/v1/tours \

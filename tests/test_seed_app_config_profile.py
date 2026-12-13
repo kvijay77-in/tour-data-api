@@ -2,6 +2,8 @@ import sys
 
 sys.path.insert(0, 'scripts')
 
+import pytest
+
 import seed_app_config
 
 
@@ -341,3 +343,18 @@ def test_main_dry_run_writes_nothing_and_reports(monkeypatch, capsys):
         # Nothing was written or changed
         assert _keys(table) == {('LOV', 'GENDER'), ('LOV', 'COUNTRY')}
         assert table.get_item(Key={'configType': 'LOV', 'configId': 'GENDER'})['Item']['customField'] == 'old'
+
+
+@pytest.mark.parametrize('environment, mode', [('dev', 'MOCK'), ('test', 'MOCK'), ('prod', 'LIVE')])
+def test_payment_seed_items(environment, mode):
+    items = {
+        (item['configType'], item['configId']): item['config']
+        for item in seed_app_config.build_seed_items('test-user', environment)
+        if item['configType'] in ('PAYMENT', 'BANK_CSV_FORMAT')
+    }
+    settings = items[('PAYMENT', 'SETTINGS')]
+    assert settings['enabled'] is False
+    assert settings['mode'] == mode
+    assert ('PAYMENT', 'MERCHANT') not in items
+    assert items[('BANK_CSV_FORMAT', 'DEFAULT')]['headers']['credit'] == 'credit amount'
+    assert {'PAYMENT', 'BANK_CSV_FORMAT'} <= seed_app_config.INSERT_ONLY_CONFIG_TYPES

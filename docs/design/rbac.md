@@ -1,5 +1,5 @@
 # Role-based access control
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 ## Source of truth
 
@@ -9,18 +9,18 @@ _Last updated: 2026-12-11_
 
 Use these exact permission values from the `Permission` enum:
 
-`READ`, `CHECKIN`, `CHECKIN_MANUAL`, `RIDE_MANAGE`, `PIT_STOP_MANAGE`, `TOUR_MANAGE`, `USER_LIST`, `DASHBOARD`, `NOTIFICATION_MANAGE`, `RIDER_EXIT`, `ARTIFACT_MANAGE`, `RIDER_SELF_UPDATE`, `EVENT_MANAGE`, `EVENT_OCCURRENCE_MANAGE`, `EVENT_REGISTRATION_MANAGE`, `EVENT_SCAN`, `APPLICANT_MANAGE`, `PERSONAL_CODE_MANAGE`, `SELF_CHECKIN`, `HOTEL_ALLOC_MANAGE`, and `USER_MANAGE`.
+`READ`, `CHECKIN`, `CHECKIN_MANUAL`, `RIDE_MANAGE`, `PIT_STOP_MANAGE`, `TOUR_MANAGE`, `USER_LIST`, `DASHBOARD`, `NOTIFICATION_MANAGE`, `RIDER_EXIT`, `ARTIFACT_MANAGE`, `RIDER_SELF_UPDATE`, `EVENT_MANAGE`, `EVENT_OCCURRENCE_MANAGE`, `EVENT_REGISTRATION_MANAGE`, `EVENT_SCAN`, `APPLICANT_MANAGE`, `PERSONAL_CODE_MANAGE`, `SELF_CHECKIN`, `HOTEL_ALLOC_MANAGE`, `USER_MANAGE`, `PAYMENT_VIEW`, `PAYMENT_MANAGE`, `PAYMENT_REFUND`, `PAYMENT_RECONCILE`, and `PAYMENT_SELF`.
 
 ## Default group mapping
 
 | Cognito group | Permissions |
 |---|---|
-| `ADMINISTRATOR` | All management permissions listed above; not Rider-only `SELF_CHECKIN` |
-| `SUPER_USER` | `READ`, `CHECKIN`, `CHECKIN_MANUAL`, `PIT_STOP_MANAGE`, `USER_LIST`, `DASHBOARD`, `RIDER_EXIT`, `EVENT_OCCURRENCE_MANAGE`, `EVENT_REGISTRATION_MANAGE`, `EVENT_SCAN`, `APPLICANT_MANAGE`, `HOTEL_ALLOC_MANAGE` |
+| `ADMINISTRATOR` | All management permissions listed above; not Rider-only `SELF_CHECKIN` or `PAYMENT_SELF` |
+| `SUPER_USER` | `READ`, `CHECKIN`, `CHECKIN_MANUAL`, `PIT_STOP_MANAGE`, `USER_LIST`, `DASHBOARD`, `RIDER_EXIT`, `EVENT_OCCURRENCE_MANAGE`, `EVENT_REGISTRATION_MANAGE`, `EVENT_SCAN`, `APPLICANT_MANAGE`, `HOTEL_ALLOC_MANAGE`, `PAYMENT_VIEW` |
 | `PS_<n>_USER` | `READ`, `CHECKIN`, `PIT_STOP_MANAGE`, `DASHBOARD`, `EVENT_SCAN` |
 | `HOTEL_STAFF` | `READ`, `CHECKIN`, `EVENT_SCAN` |
 | `GUEST` | `READ`, `DASHBOARD` |
-| `RIDER` | `READ`, `RIDER_SELF_UPDATE`, `SELF_CHECKIN` |
+| `RIDER` | `READ`, `RIDER_SELF_UPDATE`, `SELF_CHECKIN`, `PAYMENT_SELF` |
 
 `PS_<n>_USER` is a dynamic group-name pattern. The deployment currently creates `PS_1_USER` through `PS_5_USER`; backend permission resolution recognizes valid numeric suffixes without code changes.
 
@@ -29,6 +29,18 @@ Use these exact permission values from the `Permission` enum:
 `APPLICANT_MANAGE` (tour registration: applicant list/get and staff records on `APPLICANT` events) is granted to `ADMINISTRATOR` and `SUPER_USER`. `PERSONAL_CODE_MANAGE` (personal-code search and update) is granted to `ADMINISTRATOR` only.
 
 The staff event record and record-cancel handlers choose the permission from the event's `participantScope`: `APPLICANT` events require `APPLICANT_MANAGE` and skip tour-user activity assignment checks; `TOUR_RIDER` events require `EVENT_SCAN` with the assignment checks below. `SET_STATUS` and `ALLOCATE_RIDER_ID` activities are never recordable through Rider API self-service, whatever the self-service settings say.
+
+## Payment permissions
+
+| Permission | Groups | Allows |
+|---|---|---|
+| `PAYMENT_VIEW` | `ADMINISTRATOR`, `SUPER_USER` | Payment dashboards, orders, timelines and exports |
+| `PAYMENT_MANAGE` | `ADMINISTRATOR` | Requests, offline payments, settings, merchant, per-tour enable, exception resolution |
+| `PAYMENT_REFUND` | `ADMINISTRATOR` | Refunds |
+| `PAYMENT_RECONCILE` | `ADMINISTRATOR` | Settlements, bank uploads, bank formats and matching |
+| `PAYMENT_SELF` | `RIDER` | Paying own activities and requests, and reading own payments only |
+
+`GET /v1/payments/config` needs only a signed-in user. Payment settings, merchant details and bank formats are stored in `AppConfig` but are never returned by `GET /v1/config`.
 
 ## Tour visibility by status
 

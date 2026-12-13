@@ -223,7 +223,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `GET /v1/config` | None | `configType` (optional) | None | `configType` accepts `ALL` (default when omitted), any single config type (e.g. `ID_CODE_FORMAT`, `ID_CODE_TYPE`, `ARTIFACTS`, `HOTEL_UPLOAD`), or a comma-separated list of types; values are normalized to uppercase; returns enabled items only; response `data` includes both `items` and top-level `definitionsVersion`; `ALL` combined with other values returns `400 BAD_REQUEST`; returns `404 INVALID_CONFIG_TYPE` ("Missing or Invalid configType") when no enabled rows exist for the requested type(s); supports `If-None-Match` and `304 Not Modified` |
+| `GET /v1/config` | None | `configType` (optional) | None | `configType` accepts `ALL` (default when omitted), any single config type (e.g. `ID_CODE_FORMAT`, `ID_CODE_TYPE`, `ARTIFACTS`, `HOTEL_UPLOAD`), or a comma-separated list of types; values are normalized to uppercase; returns enabled items only; response `data` includes both `items` and top-level `definitionsVersion`; `ALL` combined with other values returns `400 BAD_REQUEST`; returns `404 INVALID_CONFIG_TYPE` ("Missing or Invalid configType") when no enabled rows exist for the requested type(s); supports `If-None-Match` and `304 Not Modified`; the `PAYMENT` and `BANK_CSV_FORMAT` types are never returned (they are served only by the permission-checked [payment APIs](#payments)) |
 
 #### Tours
 
@@ -232,9 +232,9 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | `GET /v1/tours/active` | None | None | None | No body required; returns all ACTIVE tours as `{ "tours": [...], "count": N }` (same structure as `GET /v1/tours`); returns `404 NO_ACTIVE_TOUR` when none are active; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage) |
 | `GET /v1/tours/{tourId}` | `tourId` (required) | None | None | `tourId`: 3-50 chars, starts with letter/number, allowed `[a-zA-Z0-9_.-]`; always returns `selfQuitRidingAllowed` (`false` when absent in storage), `registrationOpen` (`false` unless the tour is `OPEN`), `idSequenceLocked`, `preRegistrationSeq` and `riderSeq` (read-only); `PLANNING`, `PROVISIONING` and `CANCELLED` tours return `404` to callers other than `ADMINISTRATOR` |
 | `GET /v1/tours` | None | `status` (optional), `includeCancelled` (optional, default false) | None | `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED`; `PLANNING`, `PROVISIONING` and `CANCELLED` tours are returned to `ADMINISTRATOR` only (other callers get them filtered out, so filtering on one returns an empty list); `CANCELLED` tours are left out unless `status=CANCELLED` or `includeCancelled=true`; `includeCancelled` is ignored when `status` is supplied; each tour always returns `selfQuitRidingAllowed` (`false` when absent in storage); `registrationOpen`, when present, is `false` unless the tour is `OPEN` |
-| `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 14 tour tables only when `true`; successful provisioning sets `provisionedAt` |
-| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED` (transitions are not enforced; set `OPEN` to start registration, `CANCELLED` to cancel); `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 14 tables and sets `provisionedAt`; repeat provisioning is rejected |
-| `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration` and `TourApplicant`; does not modify TourMaster, including `provisionedAt` |
+| `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 15 tour tables only when `true`; successful provisioning sets `provisionedAt` |
+| `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED` (transitions are not enforced; set `OPEN` to start registration, `CANCELLED` to cancel); `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 15 tables and sets `provisionedAt`; repeat provisioning is rejected |
+| `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration`, `TourApplicant` and `Payment`; does not modify TourMaster, including `provisionedAt` |
 | `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE`, `COMPLETED` or `CANCELLED`; ARCHIVED cannot be archived again; archiving a `CANCELLED` tour appends `CANCELLED TOUR` to `description`; a failed export returns `500 ARCHIVE_EXPORT_FAILED` and stops without deleting that table or the remaining ones; run the request again to continue |
 
 #### Riders
@@ -433,7 +433,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 
 #### Payments
 
-> **Status: agreed contract, not yet deployed.** The payment endpoints and the [changes to existing APIs](#changes-to-existing-apis-for-payments) are built in phases B2–B13 of the payments backend plan. Design: [Payments](payments.md).
+> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses. All other payment endpoints and the remaining [changes to existing APIs](#changes-to-existing-apis-for-payments) follow in phases B3–B13 of the payments backend plan. Design: [Payments](payments.md).
 
 ##### Base URLs
 
@@ -531,10 +531,10 @@ Management setup (`PaymentsMgmtApi`, `PAYMENT_MANAGE`):
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
 | `GET /v1/payments/settings` | None | None | None | Returns the settings with `allowedModes` |
-| `PUT /v1/payments/settings` | None | None | Any of: `enabled, mode, maxAmountPaise, sessionTtlMinutes, pollIntervalMinutes, pollBackoffMinutes, pollLimitHours, settlementFetchHourIst, settlementMissingAfterDays, riderRateLimit, mock` | Partial update. `mode` must be in `allowedModes` (`422 MODE_NOT_ALLOWED`). `enabled` boolean; `maxAmountPaise` ≥ 100; other numbers are positive integers; `pollBackoffMinutes` is a non-empty list; `settlementFetchHourIst` 0-23; `riderRateLimit` is `{ count, windowMinutes }`; `mock` is `{ feeBps, taxBps, refundDelaySeconds }`. Audited; takes effect within 60 seconds. Returns the settings |
+| `PUT /v1/payments/settings` | None | None | Any of: `enabled, mode, maxAmountPaise, sessionTtlMinutes, pollIntervalMinutes, pollBackoffMinutes, pollLimitHours, settlementFetchHourIst, settlementMissingAfterDays, riderRateLimit, mock` | Partial update. `mode` must be in `allowedModes` (`422 MODE_NOT_ALLOWED`). `enabled` boolean; `maxAmountPaise` ≥ 100; other numbers are positive integers; `pollBackoffMinutes` is a list of 1-50 positive integers; `settlementFetchHourIst` 0-23; `riderRateLimit` is `{ count, windowMinutes }`; `mock` is `{ feeBps, taxBps, refundDelaySeconds }`; nested objects are replaced whole. Unknown fields and an empty body are `400 VALIDATION_ERROR`. `409 PAYMENT_STATE_CHANGED` when somebody else saved in between. Audited; takes effect within 60 seconds. Returns the settings |
 | `GET /v1/payments/merchant` | None | None | None | Merchant fields plus `credentials { provider, mode, configured, missing[] }`. Parameter names only; values are never read or returned |
-| `PUT /v1/payments/merchant` | None | None | Any of: `merchantId, displayName, payeeVpa, settlementAccountMasked, provider, contactName, contactEmail, contactPhone` | Partial update, audited. `payeeVpa` in `name@handle` form; `settlementAccountMasked` may show at most the last 4 digits. No credentials are accepted |
-| `PUT /v1/tours/{tourId}/payments/enabled` | `tourId` | None | Required: `enabled` (boolean) | `404 TOUR_NOT_FOUND`, `409 TOUR_NOT_PROVISIONED`. Returns `{ tourId, paymentsEnabled }`. The tour update API does not accept `paymentsEnabled` |
+| `PUT /v1/payments/merchant` | None | None | Any of: `merchantId, displayName, payeeVpa, settlementAccountMasked, provider, contactName, contactEmail, contactPhone` | Partial update, audited. `payeeVpa` in `name@handle` form; `settlementAccountMasked` may show at most the last 4 digits (after mask characters `X`, `x`, `*`, `-` or space; up to 34 characters). `provider` is lower-case letters, digits and hyphens (≤ 30); `merchantId`, `displayName` and `contactName` ≤ 100; `contactEmail` an email address; `contactPhone` 7-20 digits, spaces or hyphens with an optional leading `+`. Values are non-empty strings; unknown fields are `400 VALIDATION_ERROR`; `409 PAYMENT_STATE_CHANGED` when somebody else saved in between. No credentials are accepted |
+| `PUT /v1/tours/{tourId}/payments/enabled` | `tourId` | None | Required: `enabled` (boolean) | `404 TOUR_NOT_FOUND`, `409 TOUR_NOT_PROVISIONED` (never provisioned, or archived). Returns `{ tourId, paymentsEnabled }`. The tour update API does not accept `paymentsEnabled` |
 
 Management orders, requests and refunds (`PaymentsMgmtApi`):
 
@@ -694,6 +694,7 @@ Response `200 OK` (all ACTIVE tours, same structure as [List Tours](#list-tours)
       "status": "ACTIVE",
       "rideCount": 8,
       "selfQuitRidingAllowed": false,
+      "paymentsEnabled": false,
       "description": "Annual coastal cycling tour",
       "provisionedAt": "2026-01-05T09:01:30Z",
       "createdAt": "2026-01-05T09:00:00Z",
@@ -736,6 +737,7 @@ Response `200 OK`:
       "status": "ACTIVE",
       "rideCount": 8,
       "selfQuitRidingAllowed": false,
+      "paymentsEnabled": false,
       "description": "Annual coastal cycling tour",
       "provisionedAt": "2026-01-05T09:01:30Z",
       "createdAt": "2026-01-05T09:00:00Z",
@@ -774,6 +776,7 @@ Response `201 Created`. `provisioning` is not stored. `provisionedAt` is only pr
   "status": "PLANNING",
   "rideCount": 8,
   "selfQuitRidingAllowed": false,
+  "paymentsEnabled": false,
   "createdAt": "2026-01-05T09:00:00Z",
   "updatedAt": "2026-01-05T09:01:30Z",
   "description": "Annual coastal cycling tour",
@@ -808,6 +811,7 @@ Response `200 OK`:
     "status": "ACTIVE",
     "rideCount": 8,
     "selfQuitRidingAllowed": true,
+    "paymentsEnabled": false,
     "description": "Annual coastal cycling tour",
     "provisionedAt": "2026-01-05T09:01:30Z",
     "createdAt": "2026-01-05T09:00:00Z",
@@ -834,6 +838,8 @@ Response `200 OK`. `provisionedTables` lists only the tables created by this cal
     "endDate": "2026-02-17",
     "status": "ACTIVE",
     "rideCount": 8,
+    "selfQuitRidingAllowed": false,
+    "paymentsEnabled": false,
     "description": "Annual coastal cycling tour",
     "provisionedAt": "2026-01-05T09:01:30Z",
     "createdAt": "2026-01-05T09:00:00Z",
@@ -862,6 +868,8 @@ Response `200 OK`. Only non-empty tables are exported. `deletedTables` is a coun
     "endDate": "2026-02-17",
     "status": "ARCHIVED",
     "rideCount": 8,
+    "selfQuitRidingAllowed": false,
+    "paymentsEnabled": false,
     "description": "Annual coastal cycling tour",
     "provisionedAt": "2026-01-05T09:01:30Z",
     "createdAt": "2026-01-05T09:00:00Z",
@@ -875,7 +883,7 @@ Response `200 OK`. Only non-empty tables are exported. `deletedTables` is a coun
     }
   },
   "exportedTables": ["TourRider", "Ride", "CheckIn", "EventRegistration"],
-  "deletedTables": 14
+  "deletedTables": 15
 }
 ```
 
@@ -2814,7 +2822,7 @@ Response `200 OK`:
 ```json
 {
   "tours": [
-    { "tourId": "TOT-2027", "name": "Tour of Tamil Nadu 2027", "startDate": "2027-02-10", "endDate": "2027-02-17", "status": "OPEN", "registrationEventId": "EVT-REGISTRATION" }
+    { "tourId": "TOT-2027", "name": "Tour of Tamil Nadu 2027", "startDate": "2027-02-10", "endDate": "2027-02-17", "status": "OPEN", "registrationEventId": "EVT-REGISTRATION", "paymentsEnabled": false }
   ],
   "count": 1
 }

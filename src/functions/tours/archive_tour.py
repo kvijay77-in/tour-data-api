@@ -29,6 +29,7 @@ from dynamodb_utils import get_item, put_item, get_tour_table_name
 from validation import validate_tour_id, ValidationError
 from models import TourStatus, TOUR_TABLE_TYPES, utc_now_iso
 from rbac import require_permission, Permission
+from self_service_policy import apply_tour_defaults
 
 sys.path.insert(0, "/opt/python")
 
@@ -266,7 +267,7 @@ def lambda_handler(event, context):
 
     return success_response(
         {
-            "tour": tour,
+            "tour": apply_tour_defaults(tour),
             "exportedTables": [t for t in TOUR_TABLE_TYPES if t in export_keys],
             "deletedTables": len(deleted_tables),
         }
