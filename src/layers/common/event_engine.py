@@ -2129,6 +2129,68 @@ def check_self_record_eligibility(
     return context, None
 
 
+def check_staff_payment_eligibility(
+    tour_id: str,
+    event_id: str,
+    occurrence_id: str,
+    activity_id: str,
+    participant_type: str,
+    participant_id: str,
+) -> Tuple[Optional[RecordContext], Optional[Dict[str, Any]]]:
+    """Run the staff record checks of a payment taken offline, writing nothing.
+
+    Unlike ``check_self_record_eligibility`` the self-service gate and the activity
+    window do not apply: staff also record payments after the window has closed.
+    Returns ``(context, None)`` or ``(None, error_response)``.
+    """
+    event_definition, occurrence, activity, error = _load_record_target(
+        tour_id, event_id, occurrence_id, activity_id
+    )
+    if error:
+        return None, error
+    if not _effective_activity_enabled(occurrence, activity):
+        return None, _activity_not_found()
+    if occurrence.get("status") != EventOccurrenceStatus.ACTIVE.value:
+        return None, error_response(
+            "OCCURRENCE_NOT_ACTIVE", "Occurrence is not active.", status_code=409
+        )
+    scope = event_effects.scope_of(event_definition)
+    if participant_type != scope:
+        return None, error_response(
+            "VALIDATION_ERROR",
+            f"participantType must be {scope} for this event.",
+            status_code=400,
+        )
+
+    context = RecordContext(
+        event_definition=event_definition,
+        occurrence=occurrence,
+        activity=activity,
+        participant_id=participant_id,
+        participant_type=scope,
+    )
+    if event_effects.is_applicant_event(event_definition):
+        import applicant_events  # pylint: disable=import-outside-toplevel
+
+        context.applicant, error = applicant_events.check_staff_record_applicant(
+            tour_id, activity, participant_id
+        )
+    else:
+        context.rider, error = _registered_rider(
+            tour_id, event_definition, occurrence_id, participant_id
+        )
+    error = error or record_rules_error(
+        event_definition,
+        occurrence,
+        activity,
+        occurrence_records(tour_id, occurrence_id),
+        participant_id,
+    )
+    if error:
+        return None, error
+    return context, None
+
+
 def load_payment_record_context(
     tour_id: str, order: Dict[str, Any]
 ) -> Tuple[Optional[RecordContext], Optional[Dict[str, Any]]]:

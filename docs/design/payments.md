@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts) and the [callback API and completion bridge](#callbacks-and-completion). There is no status poller, offline payment or refund yet; a payment completes through its callback. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests) and the [management reads](#management-reads). There is no status poller or refund yet; an online payment completes through its callback. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -56,8 +56,8 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 
 | Store | Keys and indexes | Content |
 |---|---|---|
-| `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. The guard allows one order per participant, activity and occurrence |
-| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
+| `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>` or `GUARD#REQUEST#<hash>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. A guard allows one order per participant, activity and occurrence, and one per participant of a repeated request |
+| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#ATTEMPT#` and `WATCH#EXPIRY#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
 | `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive) |
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
@@ -329,7 +329,7 @@ flowchart TD
 - **Stored with a pending attempt:** `sessionPayload` on the attempt, `PORDER#<provider>#<ref>`, and `WATCH#ATTEMPT#<attemptId>` (`pendingShard` `WATCH`, `nextCheckAt` after the first poll delay, `checks`).
 - **Idempotency:** `IDEM#<profileId>#<key>` holds a fingerprint of the request and, on success, its result. A failed request releases the key; an unfinished one can be taken over after 60 seconds.
 - **Rate limit:** `RATE#<profileId>#<window start>` counts order and attempt requests in fixed windows (`riderRateLimit`). Replays are not counted.
-- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`. `from`/`to` are order statuses; the actor is the `profileId`, `SYSTEM` or `GATEWAY`.
+- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`, `REQUEST_CANCELLED`. `from`/`to` are order statuses; the actor is the `profileId`, a staff `sub`, `SYSTEM` or `GATEWAY`.
 - **My payments:** the tours come from `RiderTours`; each is read through `ParticipantIndex` under the caller's Rider ID and pre-registration ID, then filtered by `profileId`. Tours without a `Payment` table are skipped.
 
 ## Callbacks and completion
@@ -390,6 +390,65 @@ sequenceDiagram
 
 **Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. Their rules are not seeded yet, so nothing reaches the rider. The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
 
+## Offline payments and requests
+
+Management endpoints on `PaymentsMgmtApi`, all `PAYMENT_MANAGE`.
+
+| Handler (`src/functions/payments/`) | Route | Module (`foundation/`) |
+|---|---|---|
+| `record_offline_payment` | `POST /v1/tours/{tourId}/payments/offline-payments` | `offline` |
+| `create_payment_requests` | `POST /v1/tours/{tourId}/payments/requests` | `payment_requests` |
+| `cancel_payment_request` | `POST /v1/tours/{tourId}/payments/requests/{orderId}/cancel` | `payment_requests` |
+
+### Offline payment
+
+It completes the order through the same bridge as an online success, with `method` `MANUAL`, the staff `sub` as `recordedBy` and no payments switch. The record checks are those of a staff record (`event_engine.check_staff_payment_eligibility`): no activity window and no self-service gate. It is late only when recorded after the window closed; `paidOn` does not decide it.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as Management app
+    participant H as record_offline_payment
+    participant F as foundation
+    participant C as common (event_engine)
+    participant I as integration and gateway
+    participant D as DynamoDB
+    App->>H: offline payment (Idempotency-Key)
+    H->>F: idempotency, tour
+    F->>C: staff record checks, no writes
+    F->>D: find the order, or create it and lock the activity payment
+    opt an online attempt is in progress
+        F->>I: query the provider
+        I-->>F: pending: 409, paid: complete it and 409,<br/>failed or expired: release the order
+    end
+    F->>C: build completion record and status change
+    F->>D: one transaction: OFFLINE attempt, order PAID,<br/>record, applicant status, timeline
+    F-)App: notification after commit
+    H-->>App: 201 order
+```
+
+- **Never both:** the transaction requires the order to still be `OPEN` with the `paidPaise` that was read, so an online attempt started meanwhile makes it fail (`409 PAYMENT_STATE_CHANGED`).
+- **Attempt:** `channel` `OFFLINE`, no provider; `createdBy` is the staff member who recorded it. A 12-digit bank-transfer reference is also its `utr` and gets a `UTR#` reference.
+
+### Requests
+
+One `REQUEST` order per participant, with no activity record. All participants are checked first; then each order is written in its own transaction with its guard, timeline entry and `WATCH#EXPIRY#<orderId>` item (due at `expiresAt`). The guard is `GUARD#REQUEST#<hash of caller, Idempotency-Key, request and participant>`, so repeating a call that failed part way completes it without a second order. The stored idempotent result leaves out `notes`, which keeps 200 orders inside one item.
+
+Paying (online or offline) or cancelling a request removes its `WATCH#EXPIRY#` item. A cancel is conditional on `OPEN` and stores `cancelReason` and `cancelledBy` on the order; the timeline holds no free text.
+
+## Management reads
+
+`PaymentsMgmtApi`, `PAYMENT_VIEW`; module `foundation/reporting`.
+
+| Handler | Route | Reads |
+|---|---|---|
+| `get_payment_summary` | `GET …/payments/summary` | Scan of the tour's `Payment` table; open exceptions from `TypeStatusIndex` |
+| `list_payment_orders` | `GET …/payments/orders` | `ParticipantIndex` for one participant, otherwise `StatusIndex`, then the records of the page. With `q`, one scan |
+| `get_payment_order` | `GET …/payments/orders/{orderId}` | The order's items |
+| `export_payment_orders` | `GET …/payments/export` | One scan |
+
+The indexes hold order items only, so anything that needs every order's attempts scans the tour table once instead of querying order by order. `ActivityIndex` is keyed by occurrence, which no filter names, so event and activity filters are applied to the orders read. Names come from `RiderProfile`.
+
 ## Activity payment flow
 
 ```mermaid
@@ -421,7 +480,7 @@ If the callback does not arrive, the status poller queries the provider and appl
 
 | Section | Phase |
 |---|---|
-| Offline payment and refund sequences | B8, B9 |
+| Refund sequence | B9 |
 | Listing and resolving exceptions | B9 |
 | Status poller and settlement reconciliation (with flowchart) | B10 |
 | Bank statement reconciliation (with flowchart) | B11 |
@@ -440,3 +499,5 @@ The app plans (rider and management) still need to be checked against these; the
 | 5 | Creating requests while payments are off | Rejected with `409 PAYMENTS_DISABLED`; offline payment of existing orders stays allowed |
 | 6 | Unmatched bank lines in the exceptions list, which `SUPER_USER` can read | Returned only to callers with `PAYMENT_RECONCILE` |
 | 7 | Details the plan did not fix: field length limits, summary and report definitions, timeline types, the extra not-found and conflict codes | As written in the [API reference](api-reference.md#payments) |
+| 8 | Offline payment of a request past `expiresAt` | Rejected with `409 ORDER_NOT_PAYABLE`, like an online payment |
+| 9 | The requirements let a request be cancelled until it is paid; the plan and contract only while `OPEN` | An `IN_PROGRESS` request cannot be cancelled until its attempt ends |

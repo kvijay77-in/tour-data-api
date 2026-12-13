@@ -7,7 +7,7 @@ import hashlib
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from dynamodb_utils import shared_table_name
+from dynamodb_utils import query_items, shared_table_name
 from models import utc_now_iso
 
 from foundation.lookup import RETENTION
@@ -19,6 +19,18 @@ LATE_COMPLETION = "LATE_COMPLETION"
 STATUS_NOT_APPLIED = "STATUS_NOT_APPLIED"
 
 OPEN = "OPEN"
+
+
+def open_count(tour_id: str) -> int:
+    """The tour's exceptions that still need an organizer."""
+    found = query_items(
+        "PAYMENT_RECONCILIATION_TABLE",
+        key_condition_expression="gsi1pk = :open",
+        expression_values={":open": f"EXCEPTION#{OPEN}", ":tourId": tour_id},
+        index_name="TypeStatusIndex",
+        filter_expression="tourId = :tourId",
+    )
+    return len(found)
 
 
 def exception_id(kind: str, tour_id: str, order_id: str, subject: str) -> str:

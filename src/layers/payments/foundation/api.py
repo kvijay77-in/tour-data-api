@@ -12,6 +12,8 @@ from validation import ValidationError, validate_tour_id
 from foundation.errors import PaymentError
 
 _ORDER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
 
 
 def payment_api_handler(error_message: str):
@@ -52,12 +54,26 @@ def tour_id_of(event: Dict[str, Any]) -> str:
     return tour_id
 
 
-def order_id_of(event: Dict[str, Any]) -> str:
-    """The validated ``orderId`` of the path."""
-    order_id = (event.get("pathParameters") or {}).get("orderId") or ""
-    if not _ORDER_ID.fullmatch(order_id):
+def validate_order_id(order_id: str) -> str:
+    """The ``orderId``, if it has the shape of one."""
+    if not isinstance(order_id, str) or not _ORDER_ID.fullmatch(order_id):
         raise ValidationError("orderId is not a valid ID")
     return order_id
+
+
+def order_id_of(event: Dict[str, Any]) -> str:
+    """The validated ``orderId`` of the path."""
+    return validate_order_id((event.get("pathParameters") or {}).get("orderId") or "")
+
+
+def limit_of(query: Dict[str, str]) -> int:
+    """The page size of the ``limit`` query parameter."""
+    raw = query.get("limit")
+    if raw is None:
+        return DEFAULT_LIMIT
+    if not (raw.isdigit() and 1 <= int(raw) <= MAX_LIMIT):
+        raise ValidationError(f"limit must be a number from 1 to {MAX_LIMIT}")
+    return int(raw)
 
 
 def caller_id(event: Dict[str, Any]) -> str:

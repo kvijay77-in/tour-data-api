@@ -900,6 +900,274 @@ Resources:
             Path: /v1/payments/me
             Method: GET
 
+  # Management: offline payments, payment requests and reads.
+
+  RecordOfflinePaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: record_offline_payment.lambda_handler
+      Description: Record a cash or bank-transfer payment
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            # Staff record checks of the activity.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventRegistration-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderToursTableName}'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            # Idempotency, references, poller items; an online attempt is checked first.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['IDEM#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
+            # Exceptions raised by a payment.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+            # Notifications of the payment and of the activity record.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Notification-*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/offline-payments
+            Method: POST
+
+  CreatePaymentRequestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: create_payment_requests.lambda_handler
+      Description: Request a payment from participants
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['IDEM#*', 'WATCH#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/requests
+            Method: POST
+
+  CancelPaymentRequestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: cancel_payment_request.lambda_handler
+      Description: Cancel an unpaid payment request
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: dynamodb:DeleteItem
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['WATCH#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/requests/{orderId}/cancel
+            Method: POST
+
+  GetPaymentSummaryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_summary.lambda_handler
+      Description: Payment totals of a tour
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            # Open exceptions of the tour.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['EXCEPTION#OPEN']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/summary
+            Method: GET
+
+  ListPaymentOrdersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: list_payment_orders.lambda_handler
+      Description: List and search the orders of a tour
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:Scan]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*/index/ParticipantIndex'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*/index/StatusIndex'
+            # Participant names.
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/orders
+            Method: GET
+
+  GetPaymentOrderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_payment_order.lambda_handler
+      Description: Read an order with its timeline
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/orders/{orderId}
+            Method: GET
+
+  ExportPaymentOrdersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: export_payment_orders.lambda_handler
+      Description: Export the orders of a tour as CSV
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            - Effect: Allow
+              Action: dynamodb:BatchGetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/export
+            Method: GET
+
   # Gateway callbacks and the completion of the activity they paid for.
 
   PaymentCallbackFunction:

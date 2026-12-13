@@ -7,10 +7,11 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from botocore.exceptions import ClientError
 
-from dynamodb_utils import get_tour_table
-from models import utc_now_iso
+from dynamodb_utils import get_item, get_tour_table
+from models import TourStatus, utc_now_iso
 
 from foundation import store
+from foundation.errors import PaymentError
 from foundation.models import OrderStatus
 
 Record = Dict[str, Any]
@@ -19,6 +20,22 @@ Record = Dict[str, Any]
 def missing_table(error: ClientError) -> bool:
     """A tour that was never provisioned (or is archived) has no payments."""
     return error.response["Error"]["Code"] == "ResourceNotFoundException"
+
+
+def require_tour(tour_id: str) -> Record:
+    """The tour's ``TourMaster`` item; ``404`` when unknown."""
+    tour = get_item("TOUR_MASTER_TABLE", {"tourId": tour_id})
+    if not tour:
+        raise PaymentError("TOUR_NOT_FOUND", f"Tour '{tour_id}' not found", 404)
+    return tour
+
+
+def require_tour_tables(tour: Record) -> None:
+    """An unprovisioned or archived tour has no tables to record a payment in."""
+    if tour.get("status") == TourStatus.ARCHIVED.value or not tour.get("provisionedAt"):
+        raise PaymentError(
+            "TOUR_NOT_PROVISIONED", f"Tour '{tour['tourId']}' is not provisioned"
+        )
 
 
 def get_record(tour_id: str, order_id: str, sk: str) -> Optional[Record]:
@@ -44,8 +61,29 @@ def find_attempt(tour_id: str, order_id: str, attempt_id: str) -> Optional[Recor
     return get_record(tour_id, order_id, f"ATTEMPT#{attempt_id}")
 
 
+def group_records(items: List[Record]) -> Optional[Dict[str, Any]]:
+    """``{order, attempts, refunds, reversals, timeline}`` (oldest first) of one
+    order's items, ``None`` without its ``ORDER`` item.
+    """
+    by_sk = {item["sk"]: item for item in items}
+    if "ORDER" not in by_sk:
+        return None
+
+    def of(prefix: str) -> List[Record]:
+        # IDs and timeline keys are time-ordered: sort-key order is creation order.
+        return [by_sk[sk] for sk in sorted(by_sk) if sk.startswith(prefix)]
+
+    return {
+        "order": by_sk["ORDER"],
+        "attempts": of("ATTEMPT#"),
+        "refunds": of("REFUND#"),
+        "reversals": of("REVERSAL#"),
+        "timeline": of("EVT#"),
+    }
+
+
 def load_records(tour_id: str, order_id: str) -> Optional[Dict[str, Any]]:
-    """``{order, attempts, refunds}`` (oldest first), ``None`` when unknown."""
+    """``group_records`` of an order, ``None`` when unknown."""
     query = {
         "KeyConditionExpression": "orderId = :orderId",
         "ExpressionAttributeValues": {":orderId": order_id},
@@ -62,15 +100,7 @@ def load_records(tour_id: str, order_id: str) -> Optional[Dict[str, Any]]:
     except ClientError as error:
         if not missing_table(error):
             raise
-    by_sk = {item["sk"]: item for item in items}
-    if "ORDER" not in by_sk:
-        return None
-    # IDs are time-ordered, so sort-key order is creation order.
-    return {
-        "order": by_sk["ORDER"],
-        "attempts": [by_sk[sk] for sk in sorted(by_sk) if sk.startswith("ATTEMPT#")],
-        "refunds": [by_sk[sk] for sk in sorted(by_sk) if sk.startswith("REFUND#")],
-    }
+    return group_records(items)
 
 
 def attempt_update_op(

@@ -86,6 +86,8 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_orders.py` | Rider orders and attempts: order rules, guard and lock, idempotency, rate limit, attempt reuse and replacement, gateway failures, listing and ownership |
 | `test_payments_callbacks.py` | Callback endpoint: body limit, provider and signature checks, base64 bodies, replays, retry on write failure, mock outcomes end to end |
 | `test_payments_event_bridge.py` | Completion bridge: record and applicant status in one transaction, duplicates, overpayments, late and unapplied cases, failures, concurrent changes, notifications |
+| `test_payments_offline_requests.py` | Offline payments (record rules, late flag, online attempt in progress, idempotency) and payment requests (validation, repeats, expiry watch, cancel) |
+| `test_payments_mgmt_reads.py` | Management summary, order list filters, search and paging, order details and CSV export |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |
 | `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |

@@ -147,6 +147,17 @@ def test_routes_are_on_the_payment_apis():
         ("PaymentsRiderApi", "POST", "/v1/payments/mock/simulate"),
         ("PaymentsMgmtApi", "POST", "/v1/payments/mock/simulate"),
         ("PaymentCallbackApi", "POST", "/v1/payments/callbacks/{provider}"),
+        ("PaymentsMgmtApi", "POST", "/v1/tours/{tourId}/payments/offline-payments"),
+        ("PaymentsMgmtApi", "POST", "/v1/tours/{tourId}/payments/requests"),
+        (
+            "PaymentsMgmtApi",
+            "POST",
+            "/v1/tours/{tourId}/payments/requests/{orderId}/cancel",
+        ),
+        ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/summary"),
+        ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders"),
+        ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders/{orderId}"),
+        ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/export"),
     }
 
 
@@ -155,6 +166,7 @@ COMPLETING = {
     "CreatePaymentOrderFunction",
     "CreatePaymentAttemptFunction",
     "PaymentCallbackFunction",
+    "RecordOfflinePaymentFunction",
 }
 
 

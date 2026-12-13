@@ -336,14 +336,14 @@ def test_an_event_changed_under_the_order_is_read_again(world, monkeypatch):
     real = orders._new_order  # pylint: disable=protected-access
     calls = []
 
-    def changed_first(tour_id, profile_id, request, context):
+    def changed_first(*args):
         if not calls:
             definition = _definition(world)
             definition["activities"][0]["payment"]["amountPaise"] = 175000
             definition["updatedAt"] = f"{TODAY}T10:00:00Z"
             world.Table(f"test-stack-Event-{TOUR}").put_item(Item=definition)
         calls.append(1)
-        return real(tour_id, profile_id, request, context)
+        return real(*args)
 
     monkeypatch.setattr(orders, "_new_order", changed_first)
 

@@ -53,6 +53,16 @@ REFUND_FIELDS = (
     "mode",
     "createdAt",
 )
+STAFF_REFUND_FIELDS = ("reason", "reference", "requestedBy")
+REVERSAL_FIELDS = (
+    "reversalId",
+    "attemptId",
+    "type",
+    "status",
+    "amountPaise",
+    "occurredAt",
+)
+TIMELINE_FIELDS = ("at", "type", "actor", "from", "to", "details")
 _PAYING = {AttemptStatus.SUCCESS.value, AttemptStatus.REVERSED.value}
 
 
@@ -94,6 +104,36 @@ def rider_order(records: Dict[str, Any]) -> Dict[str, Any]:
         _pick({**refund, "status": refund["refundStatus"]}, REFUND_FIELDS)
         for refund in records["refunds"]
     ]
+    return view
+
+
+def staff_order(records: Dict[str, Any]) -> Dict[str, Any]:
+    """An order as management lists it: the rider view and whose it is."""
+    return {**rider_order(records), "profileId": records["order"].get("profileId")}
+
+
+def staff_order_details(
+    records: Dict[str, Any], participant_name: Optional[str]
+) -> Dict[str, Any]:
+    """An order with every attempt, the refund reasons and the timeline."""
+    view = staff_order(records)
+    view["participantName"] = participant_name
+    view["attempts"] = [
+        _pick({**attempt, "status": attempt["attemptStatus"]}, ATTEMPT_FIELDS)
+        for attempt in records["attempts"]
+    ]
+    view["refunds"] = [
+        _pick(
+            {**refund, "status": refund["refundStatus"]},
+            REFUND_FIELDS + STAFF_REFUND_FIELDS,
+        )
+        for refund in records["refunds"]
+    ]
+    view["reversals"] = [
+        _pick({**reversal, "status": reversal["reversalStatus"]}, REVERSAL_FIELDS)
+        for reversal in records["reversals"]
+    ]
+    view["timeline"] = [_pick(entry, TIMELINE_FIELDS) for entry in records["timeline"]]
     return view
 
 

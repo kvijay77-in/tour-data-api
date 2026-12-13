@@ -274,6 +274,10 @@ entries:
         heading: "Orders and attempts"
       - file: docs/design/payments.md
         heading: "Callbacks and completion"
+      - file: docs/design/payments.md
+        heading: "Offline payments and requests"
+      - file: docs/design/payments.md
+        heading: "Management reads"
       - file: docs/design/tour-registration.md
         heading: "Paying the tour fee"
       - file: docs/design/api-reference.md

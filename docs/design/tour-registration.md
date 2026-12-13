@@ -109,7 +109,7 @@ sequenceDiagram
     P-)App: REGISTRATION_STATUS_CHANGED
 ```
 
-The money is kept even when the status can no longer change (for example the applicant withdrew meanwhile): the order is `PAID`, the record is written, the status stays and a `STATUS_NOT_APPLIED` exception is raised. See [Callbacks and completion](payments.md#callbacks-and-completion).
+The money is kept even when the status can no longer change (for example the applicant withdrew meanwhile): the order is `PAID`, the record is written, the status stays and a `STATUS_NOT_APPLIED` exception is raised. See [Callbacks and completion](payments.md#callbacks-and-completion). A fee paid in cash or by bank transfer is recorded as an [offline payment](payments.md#offline-payments-and-requests), which moves the applicant on the same way.
 
 ## ID sequences
 

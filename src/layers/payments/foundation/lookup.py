@@ -118,11 +118,32 @@ def watch_attempt_op(
     )
 
 
+def _delete(ref_key: str) -> Operation:
+    return {"Delete": {"TableName": lookup_table(), "Key": {"refKey": ref_key}}}
+
+
 def unwatch_attempt_op(attempt_id: str) -> Operation:
     """Remove the poller's work item of a finished attempt."""
-    return {
-        "Delete": {
-            "TableName": lookup_table(),
-            "Key": {"refKey": _watch_key(attempt_id)},
+    return _delete(_watch_key(attempt_id))
+
+
+def _expiry_key(order_id: str) -> str:
+    return f"WATCH#EXPIRY#{order_id}"
+
+
+def watch_expiry_op(tour_id: str, order_id: str, expires_at: str) -> Operation:
+    """``WATCH#``: the status poller expires the request at ``expires_at``."""
+    return _put(
+        {
+            "refKey": _expiry_key(order_id),
+            "pendingShard": WATCH_SHARD,
+            "nextCheckAt": expires_at,
+            "tourId": tour_id,
+            "orderId": order_id,
         }
-    }
+    )
+
+
+def unwatch_expiry_op(order_id: str) -> Operation:
+    """Remove the expiry work item of a paid or cancelled request."""
+    return _delete(_expiry_key(order_id))

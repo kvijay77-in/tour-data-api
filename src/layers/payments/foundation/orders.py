@@ -4,10 +4,8 @@ The request handlers pass the caller's ``profileId``, resolved from the login; a
 of another rider looks the same as an unknown one.
 """
 
-import base64
-import binascii
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
@@ -32,6 +30,7 @@ from validation import (
 from foundation import (
     attempts,
     identity,
+    paging,
     rate_limit,
     records,
     settings,
@@ -91,11 +90,7 @@ def list_orders_for_participants(
             for item in items
             if item.get("profileId") == profile_id
         )
-    return sorted(found.values(), key=_age, reverse=True)
-
-
-def _age(order: Record) -> Tuple[str, str]:
-    return order["createdAt"], order["orderId"]
+    return paging.newest_first(found.values())
 
 
 def _views(tour_id: str, orders: List[Record]) -> List[Dict[str, Any]]:
@@ -116,19 +111,11 @@ def list_tour_orders(
     return _views(tour_id, list_orders_for_participants(tour_id, profile_id, ids))
 
 
-def _decode_token(token: str) -> Tuple[str, str]:
-    try:
-        created_at, order_id = json.loads(base64.urlsafe_b64decode(token.encode()))
-        return str(created_at), str(order_id)
-    except (binascii.Error, ValueError, TypeError) as error:
-        raise ValidationError("nextToken is not valid") from error
-
-
 def list_all_orders(
     event: Dict[str, Any], profile_id: str, limit: int, next_token: Optional[str]
 ) -> Dict[str, Any]:
     """The caller's orders across the tours in ``RiderTours``, newest first."""
-    after = _decode_token(next_token) if next_token else None
+    after = paging.decode_token(next_token)
     rows = query_items(
         "RIDER_TOURS_TABLE",
         key_condition_expression="profileId = :profileId",
@@ -139,11 +126,7 @@ def list_all_orders(
         tour_id = row["tourId"]
         ids = identity.participant_ids(event, tour_id, profile_id)
         found.extend(list_orders_for_participants(tour_id, profile_id, ids))
-    found.sort(key=_age, reverse=True)
-    if after:
-        found = [order for order in found if _age(order) < after]
-
-    page = found[:limit]
+    page, token = paging.page(paging.newest_first(found), limit, after)
     names: Dict[str, str] = {}
     result = []
     for order in page:
@@ -153,9 +136,6 @@ def list_all_orders(
             names[tour_id] = tour.get("name") or tour_id
         for view in _views(tour_id, [order]):
             result.append({**view, "tourName": names[tour_id]})
-    token = None
-    if len(found) > len(page):
-        token = base64.urlsafe_b64encode(json.dumps(_age(page[-1])).encode()).decode()
     return {"orders": result, "nextToken": token}
 
 
@@ -165,9 +145,7 @@ def list_all_orders(
 
 
 def _require_payments_available(tour_id: str) -> None:
-    tour = get_item("TOUR_MASTER_TABLE", {"tourId": tour_id})
-    if not tour:
-        raise PaymentError("TOUR_NOT_FOUND", f"Tour '{tour_id}' not found", 404)
+    tour = records.require_tour(tour_id)
     # An archived tour keeps paymentsEnabled but no longer has tables.
     if tour.get("status") == TourStatus.ARCHIVED.value or not (
         settings.payments_available(tour)
@@ -196,7 +174,7 @@ def validate_activity_request(body: Dict[str, Any]) -> None:
         raise PaymentError("OCCURRENCE_NOT_FOUND", "Occurrence not found.", 404)
 
 
-def _payable_activity(tour_id: str, request: Record) -> Tuple[Record, Record]:
+def payable_activity(tour_id: str, request: Record) -> Tuple[Record, Record]:
     """``(definition, activity)`` of an activity that requires payment."""
     definition = get_tour_item("Event", tour_id, {"eventId": request["eventId"]})
     if not definition:
@@ -216,7 +194,7 @@ def _payable_activity(tour_id: str, request: Record) -> Tuple[Record, Record]:
     return definition, activity
 
 
-def _require_payable(order: Record) -> None:
+def require_payable(order: Record) -> None:
     status = order["status"]
     if status == OrderStatus.PAID.value:
         raise PaymentError("ALREADY_PAID", "This is already paid")
@@ -244,6 +222,12 @@ def _check_eligibility(
             "riderId": ids.get(ParticipantScope.TOUR_RIDER.value),
         },
     )
+    raise_record_error(response)
+    return context
+
+
+def raise_record_error(response: Optional[Record]) -> None:
+    """Pass an Event Engine error response on unchanged; ``None`` is no error."""
     if response:
         error = json.loads(response["body"])["error"]
         raise PaymentError(
@@ -252,7 +236,6 @@ def _check_eligibility(
             response["statusCode"],
             error.get("details"),
         )
-    return context
 
 
 # ----------------------------------------------------------------------------
@@ -267,7 +250,7 @@ def _guard_key(occurrence_id: str, activity_id: str, participant_id: str) -> Rec
     }
 
 
-def _guarded_order(
+def guarded_order(
     tour_id: str, request: Record, participant_id: str
 ) -> Optional[Record]:
     key = _guard_key(request["occurrenceId"], request["activityId"], participant_id)
@@ -317,6 +300,7 @@ def _new_order(
     profile_id: str,
     request: Record,
     context: event_engine.RecordContext,
+    actor: str,
 ) -> Optional[Record]:
     """Write guard, order, timeline and lock together; ``None`` when something changed."""
     definition = context.event_definition
@@ -333,7 +317,7 @@ def _new_order(
         eventId=request["eventId"],
         occurrenceId=request["occurrenceId"],
         activityId=request["activityId"],
-        createdBy=profile_id,
+        createdBy=actor,
     ).to_item()
     table = store.payment_table(tour_id)
     guard = {
@@ -356,13 +340,39 @@ def _new_order(
                 tour_id,
                 order["orderId"],
                 timeline.ORDER_CREATED,
-                profile_id,
+                actor,
                 to_status=OrderStatus.OPEN.value,
             ),
             *_lock_op(tour_id, definition, request["activityId"]),
         ]
     )
     return order if written else None
+
+
+def ensure_activity_order(
+    tour_id: str,
+    profile_id: str,
+    request: Record,
+    context: event_engine.RecordContext,
+    actor: str,
+    recheck: Callable[[], event_engine.RecordContext],
+) -> Record:
+    """Create the participant's order for the activity, or return the existing one.
+
+    ``recheck`` repeats the caller's eligibility checks when the event changed while
+    the order was written.
+    """
+    for _ in range(_CREATE_TRIES):
+        order = _new_order(tour_id, profile_id, request, context, actor)
+        if order:
+            return order
+        order = guarded_order(tour_id, request, context.participant_id)
+        if order:
+            require_payable(order)
+            return order
+        payable_activity(tour_id, request)
+        context = recheck()
+    raise store.state_changed()
 
 
 def _pay(
@@ -379,7 +389,7 @@ def _pay(
             status_code, attempt = 200, active
         else:
             order = find_order(tour_id, order_id)
-            _require_payable(order)
+            require_payable(order)
     if not attempt:
         attempt = attempts.start(order, profile_id, gateway)
     return status_code, {
@@ -397,31 +407,28 @@ def create_activity_order(
     """
     _require_payments_available(tour_id)
     _check_rate_limit(profile_id)
-    definition, _ = _payable_activity(tour_id, request)
+    definition, _ = payable_activity(tour_id, request)
     ids = identity.participant_ids(event, tour_id, profile_id)
     participant_id = ids.get(scope_of(definition))
 
-    order = _guarded_order(tour_id, request, participant_id) if participant_id else None
+    order = guarded_order(tour_id, request, participant_id) if participant_id else None
     # Before eligibility, which would report a paid activity as a duplicate record.
     if order:
-        _require_payable(order)
+        require_payable(order)
     context = _check_eligibility(tour_id, request, profile_id, ids)
     if order:
         return _pay(order, profile_id)
 
     gateway = attempts.current_gateway()  # fail before anything is written
-    for _ in range(_CREATE_TRIES):
-        order = _new_order(tour_id, profile_id, request, context)
-        if order:
-            return _pay(order, profile_id, gateway)
-        order = _guarded_order(tour_id, request, context.participant_id)
-        if order:
-            _require_payable(order)
-            return _pay(order, profile_id, gateway)
-        # The event changed while the order was written: check and read it again.
-        _payable_activity(tour_id, request)
-        context = _check_eligibility(tour_id, request, profile_id, ids)
-    raise store.state_changed()
+    order = ensure_activity_order(
+        tour_id,
+        profile_id,
+        request,
+        context,
+        profile_id,
+        lambda: _check_eligibility(tour_id, request, profile_id, ids),
+    )
+    return _pay(order, profile_id, gateway)
 
 
 def create_attempt(
@@ -431,10 +438,10 @@ def create_attempt(
     _require_payments_available(tour_id)
     _check_rate_limit(profile_id)
     order = _own_records(tour_id, order_id, profile_id)["order"]
-    _require_payable(order)
+    require_payable(order)
     if order["purpose"] == OrderPurpose.ACTIVITY.value:
         request = {field: order[field] for field in ACTIVITY_FIELDS}
-        _payable_activity(tour_id, request)
+        payable_activity(tour_id, request)
         ids = identity.participant_ids(event, tour_id, profile_id)
         context = _check_eligibility(tour_id, request, profile_id, ids)
         if context.participant_id != order["participantId"]:

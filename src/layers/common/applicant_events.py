@@ -270,6 +270,24 @@ def check_self_record_applicant(
     return applicant, None
 
 
+def check_staff_record_applicant(
+    tour_id: str, activity: Dict[str, Any], pre_registration_id: str
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """The applicant rules of a staff record: ``(applicant, error)``."""
+    error = _tour_registration_error(id_sequence.get_tour(tour_id))
+    if error:
+        return None, error
+    applicant = applicant_service.get_applicant(tour_id, pre_registration_id)
+    if not applicant:
+        return None, error_response(
+            "PARTICIPANT_NOT_FOUND", "Participant not found.", status_code=404
+        )
+    error = _status_eligibility_error(activity, applicant)
+    if error:
+        return None, error
+    return applicant, None
+
+
 def payment_completion(
     tour_id: str,
     event_definition: Dict[str, Any],

@@ -67,7 +67,7 @@ erDiagram
     ORDER ||--o{ REFUND : "orderId + REFUND#"
     ORDER ||--o{ REVERSAL : "orderId + REVERSAL#"
     ORDER ||--|{ TIMELINE : "orderId + EVT#"
-    ORDER ||--o| GUARD : "one order per participant and activity"
+    ORDER ||--o| GUARD : "no second order"
     ATTEMPT ||--o{ REFUND : "refunded from"
     ORDER ||--o{ LOOKUP : "provider references"
     ORDER |o--o{ RECONCILIATION : "settlement lines and exceptions"
@@ -75,7 +75,7 @@ erDiagram
 
 `ORDER`, `ATTEMPT`, `REFUND`, `REVERSAL`, `TIMELINE` and `GUARD` are items of `Payment-{tourId}`; `LOOKUP` and `RECONCILIATION` are the shared tables above.
 
-Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt` and `paymentLockedActivityIds` (activities with an order, whose `payment` block can no longer change); activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The first order of an activity writes the lock; the completion bridge writes the record fields. A `GUARD` item holds `ownerOrderId`, and a pending `ATTEMPT` holds the provider's `sessionPayload`.
+Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt` and `paymentLockedActivityIds` (activities with an order, whose `payment` block can no longer change); activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The first order of an activity writes the lock; the completion bridge writes the record fields. A `GUARD` item holds `ownerOrderId` (one per participant and activity occurrence, or per participant of a request call), a cancelled request `cancelReason` and `cancelledBy`, and a pending `ATTEMPT` holds the provider's `sessionPayload`. An offline `ATTEMPT` holds `offlineMethod`, `offlineReference` and `paidOn`.
 
 ## Provisioning and lifecycle
 

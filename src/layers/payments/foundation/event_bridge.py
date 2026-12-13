@@ -1,6 +1,7 @@
 """Completion bridge: apply a provider's payment result to the order and the event.
 
-Used for callbacks and status queries alike, and safe to repeat. A success is written
+Used for callbacks and status queries alike, and safe to repeat; offline payments
+recorded by staff complete the same way. A success is written
 in one transaction: attempt, order, activity record, applicant status, timeline,
 references and any exception. The money has been taken, so a success is always
 recorded, whatever happened to the order or the activity meanwhile.
@@ -8,7 +9,7 @@ recorded, whatever happened to the order or the activity meanwhile.
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import event_engine
 import event_schedule
@@ -103,7 +104,24 @@ def _apply(
 # ----------------------------------------------------------------------------
 
 
-def _complete_activity(order: Record, attempt: Record) -> _Completion:
+@dataclass(frozen=True)
+class _Source:
+    """How the money was received, as the activity record shows it."""
+
+    method: str
+    recorded_by: str
+    # ``(today, (opensOn, closesOn)) -> late``
+    is_late: Callable[[str, Tuple[str, str]], bool]
+
+
+_ONLINE = _Source(
+    method=_RECORD_METHOD,
+    recorded_by=timeline.SYSTEM,
+    is_late=lambda day, window: not event_schedule.is_within(day, window),
+)
+
+
+def _complete_activity(order: Record, attempt: Record, source: _Source) -> _Completion:
     """The record and applicant status of an order that is paid now."""
     tour_id, order_id = order["tourId"], order["orderId"]
     attempt_id = attempt["attemptId"]
@@ -129,9 +147,9 @@ def _complete_activity(order: Record, attempt: Record) -> _Completion:
         return completion
 
     window = event_schedule.activity_window(context.occurrence, context.activity)
-    late = not event_schedule.is_within(event_engine.utc_today_iso(), window)
+    late = source.is_late(event_engine.utc_today_iso(), window)
     built = event_engine.build_payment_completion_items(
-        tour_id, context, order, _RECORD_METHOD, timeline.SYSTEM, late
+        tour_id, context, order, source.method, source.recorded_by, late
     )
     if built.existing_record:
         completion.flags.append(OrderFlag.DUPLICATE.value)
@@ -151,12 +169,12 @@ def _complete_activity(order: Record, attempt: Record) -> _Completion:
     return completion
 
 
-def _completion(order: Record, attempt: Record) -> _Completion:
+def _completion(order: Record, attempt: Record, source: _Source) -> _Completion:
     """What the success means for the order."""
     status = order["status"]
     if status in _PAYABLE:
         if order["purpose"] == OrderPurpose.ACTIVITY.value:
-            return _complete_activity(order, attempt)
+            return _complete_activity(order, attempt, source)
         return _Completion(
             target=OrderStatus.PAID.value, flags=list(order.get("flags") or [])
         )
@@ -229,7 +247,7 @@ def _succeed(
         )
         return Outcome.REFUSED
 
-    completion = _completion(order, attempt)
+    completion = _completion(order, attempt, _ONLINE)
     changes = {"attemptStatus": AttemptStatus.SUCCESS.value}
     references = []
     if result.providerTxnRef:
@@ -265,6 +283,7 @@ def _succeed(
                 {"attemptId": attempt_id},
             ),
             lookup.unwatch_attempt_op(attempt_id),
+            *_request_paid_ops(order, completion),
             *references,
             *completion.items,
         ]
@@ -272,17 +291,74 @@ def _succeed(
     if not written:
         return None
 
+    _announce(order, {**attempt, **changes, "paidAt": result.occurredAt}, completion)
+    return Outcome.APPLIED
+
+
+def _request_paid_ops(order: Record, completion: _Completion) -> List[store.Operation]:
+    """A paid request no longer needs to be expired."""
+    paid_request = (
+        order["purpose"] == OrderPurpose.REQUEST.value
+        and completion.target == OrderStatus.PAID.value
+    )
+    return [lookup.unwatch_expiry_op(order["orderId"])] if paid_request else []
+
+
+def _announce(order: Record, attempt: Record, completion: _Completion) -> None:
+    """Notifications of a stored success. They never fail the payment."""
     try:
         completion.after_commit()
     except Exception as error:  # pylint: disable=broad-exception-caught
         # The payment is stored; a notification problem must not fail it.
         logger.error(
             "Event notification failed: orderId=%s error=%s",
-            order_id,
+            order["orderId"],
             type(error).__name__,
         )
-    notify.payment_succeeded(order, {**attempt, **changes, "paidAt": result.occurredAt})
-    return Outcome.APPLIED
+    notify.payment_succeeded(order, attempt)
+
+
+# ----------------------------------------------------------------------------
+# Offline success
+# ----------------------------------------------------------------------------
+
+
+def apply_offline_payment(order: Record, attempt: Record, actor: str) -> bool:
+    """Complete an ``OPEN`` order with a new, successful offline ``attempt``.
+
+    ``False`` when something changed while writing: nothing is stored.
+    """
+    tour_id, order_id = order["tourId"], order["orderId"]
+    attempt_id = attempt["attemptId"]
+    # Staff record also before the window opens, so only a later day is late.
+    source = _Source("MANUAL", actor, lambda day, window: day > window[1])
+    completion = _completion(order, attempt, source)
+    paid_at = utc_now_iso()
+    references = []
+    if attempt.get("utr"):
+        references.append(lookup.utr_op(attempt["utr"], tour_id, order_id, attempt_id))
+
+    written = store.try_commit(
+        [
+            {"Put": {"TableName": store.payment_table(tour_id), "Item": attempt}},
+            _paid_order_op(order, completion, attempt["amountPaise"], paid_at),
+            timeline.event_op(
+                tour_id,
+                order_id,
+                timeline.PAYMENT_SUCCEEDED,
+                actor,
+                order["status"],
+                completion.target,
+                {"attemptId": attempt_id, "offlineMethod": attempt["offlineMethod"]},
+            ),
+            *_request_paid_ops(order, completion),
+            *references,
+            *completion.items,
+        ]
+    )
+    if written:
+        _announce(order, {**attempt, "paidAt": paid_at}, completion)
+    return written
 
 
 # ----------------------------------------------------------------------------

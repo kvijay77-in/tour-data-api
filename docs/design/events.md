@@ -64,6 +64,7 @@ flowchart TD
 | Function (`event_engine`) | Used for |
 |---|---|
 | `check_self_record_eligibility` | Before an order: the rider self-record checks (occurrence, window, gate, registration or applicant status, prerequisites, sequence, duplicates) with no writes. Returns the context or the same error a self-record returns |
+| `check_staff_payment_eligibility` | Offline payment: the staff record checks (activity enabled, occurrence `ACTIVE`, registration or applicant status, prerequisites, sequence, duplicates) with no window, no self-service gate and no writes |
 | `load_payment_record_context` | After the money is taken: loads the activity and participant with no checks |
 | `build_payment_completion_items` | Returns the transaction items (record, and the applicant status change when the transition is still allowed), the notifications to send after commit, `status_not_applied`, or the record that already completes the activity |
 
