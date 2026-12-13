@@ -252,6 +252,26 @@ entries:
       - file: docs/design/api-reference.md
         heading: "Check-Ins"
 
+  # ---------------------------------------------------------------- payments
+  - id: payments-api
+    kind: api
+    code:
+      - "src/functions/payments/**"
+      - "src/layers/payments/**"
+      - "stacks/payments/**"
+      - "template.yaml#PaymentsStack"
+    docs:
+      - file: docs/design/payments.md
+        heading: "Modules and deployment"
+      - file: docs/design/payments.md
+        heading: "Data model"
+      - file: docs/design/api-reference.md
+        heading: "Payments"
+      - file: docs/design/api-reference.md
+        heading: "Payments Examples"
+      - file: docs/design/architecture.md
+        heading: "Payments stack"
+
   # ---------------------------------------------------------------- events and hotels
   # "Events Examples" is ~7k tokens, too big as one candidate, so the event
   # entries target the H5 examples. events-api catches shared code and new files.

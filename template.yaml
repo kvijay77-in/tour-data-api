@@ -11,7 +11,8 @@ Description: >
   - Tour-specific tables (runtime-provisioned): TourRider-{tourId}, Ride-{tourId},
     CheckIn-{tourId}, User-{tourId}, Notification-{tourId}, Artifacts-{tourId},
     Event-{tourId}, EventOccurrence-{tourId}, EventActivityLogs-{tourId},
-    Hotel-{tourId}, RoomAllocation-{tourId}
+    Hotel-{tourId}, RoomAllocation-{tourId}, Payment-{tourId}
+  - Payments: nested stack stacks/payments/template.yaml (PaymentsStack)
 
 Metadata:
   cfn-lint:
@@ -126,7 +127,24 @@ Parameters:
     Type: String
     Description: Comma-separated management web browser origins. Empty keeps the wildcard policy.
     Default: ''
-  
+
+  PaymentAllowedModes:
+    Type: String
+    Default: 'MOCK,SANDBOX'
+    AllowedValues: [MOCK, SANDBOX, 'MOCK,SANDBOX', LIVE]
+    Description: Payment gateway modes this environment may use. prod requires LIVE; dev and test cannot use it.
+
+Rules:
+  ProdAllowsLiveOnly:
+    RuleCondition: !Equals [!Ref Environment, prod]
+    Assertions:
+      - Assert: !Equals [!Ref PaymentAllowedModes, LIVE]
+        AssertDescription: prod may only use the LIVE payment mode (PaymentAllowedModes=LIVE).
+  NonProdNeverLive:
+    RuleCondition: !Not [!Equals [!Ref Environment, prod]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref PaymentAllowedModes, LIVE]]
+        AssertDescription: dev and test may only use the MOCK and SANDBOX payment modes.
 
 
 Conditions:
@@ -433,6 +451,47 @@ Resources:
       BuildMethod: python3.14
 
   # ============================================================================
+  # PAYMENTS (nested stack: its own resource budget, APIs and layer)
+  # ============================================================================
+
+  PaymentsStack:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: stacks/payments/template.yaml
+      Parameters:
+        ParentStackName: !Ref AWS::StackName
+        Environment: !Ref Environment
+        PythonRuntime: !Ref PythonRuntime
+        SubscriptionId: !Ref SubscriptionId
+        PaymentAllowedModes: !Ref PaymentAllowedModes
+        CommonLayerArn: !Ref CommonLayer
+        RiderProfileTableName: !Ref RiderProfileTable
+        RiderToursTableName: !Ref RiderToursTable
+        RiderCognitoUserTableName: !Ref RiderCognitoUserTable
+        TourMasterTableName: !Ref TourMasterTable
+        AppConfigTableName: !Ref AppConfigTable
+        NotificationRuleTableName: !Ref NotificationRuleTable
+        RiderNotificationTableName: !Ref RiderNotificationTable
+        MgmtNotificationTableName: !Ref MgmtNotificationTable
+        RiderPushDeviceTableName: !Ref RiderPushDeviceTable
+        MgmtPushDeviceTableName: !Ref MgmtPushDeviceTable
+        RiderUserPoolId: !Ref CognitoRiderUserPool
+        RiderUserPoolClientId: !Ref CognitoRiderUserPoolClient
+        MgmtUserPoolId: !If
+          - CreateCognito
+          - !Ref CognitoUserPool
+          - !Select [1, !Split ['/', !Select [5, !Split [':', !Ref CognitoUserPoolArn]]]]
+        MgmtUserPoolClientId: !If [CreateCognito, !Ref CognitoUserPoolClient, !Ref CognitoAppClientId]
+        ManagementWebAllowedOrigins: !Ref ManagementWebAllowedOrigins
+      Tags:
+        Project: tour-data-api
+        Environment: !Ref Environment
+        Application: TourManagement
+        ManagedBy: SAM
+        SubscriptionId: !Ref SubscriptionId
+        feature: payments
+
+  # ============================================================================
   # LAMBDA FUNCTIONS - TOURS (Shared Tour table)
   # ============================================================================
   
@@ -698,6 +757,7 @@ Resources:
       Timeout: 120
       Layers:
         - !Ref CommonLayer
+        - !GetAtt PaymentsStack.Outputs.PaymentsLayerArn
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TourMasterTable

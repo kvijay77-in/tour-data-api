@@ -26,8 +26,9 @@ help: ## Show this help message
 
 install: install-sam install-dev ## Install AWS SAM CLI and development dependencies
 
-install-dev: ## Install development and common layer dependencies
-	$(PIP) install -r requirements-dev.txt -r scripts/requirements.txt -r src/layers/common/requirements.txt
+install-dev: ## Install development and layer dependencies
+	$(PIP) install -r requirements-dev.txt -r scripts/requirements.txt -r src/layers/common/requirements.txt \
+		-r src/layers/payments/requirements.txt
 
 install-sam: ## Install (or upgrade to) the latest AWS SAM CLI
 	$(PIP) install --upgrade aws-sam-cli
@@ -35,8 +36,9 @@ install-sam: ## Install (or upgrade to) the latest AWS SAM CLI
 build: ## Build SAM application
 	sam build
 
-validate: ## Validate SAM template
+validate: ## Validate SAM templates (main and nested)
 	sam validate --lint
+	sam validate --lint --template-file stacks/payments/template.yaml --region $(or $(REGION),ap-south-1)
 
 # Terminal deployments (dev iteration, ad hoc test) use the least-privilege terminal deploy role
 # created by cloudformation/deploy-access.yaml: run with AWS_PROFILE=<terminal-role-profile>.
@@ -154,6 +156,7 @@ package: build ## Package application for deployment
 lint: ## Lint Python code (src and scripts; rules in pyproject.toml)
 	$(PYTHON) -m pylint $(PY_PATHS)
 	sam validate --lint --template-file template.yaml
+	sam validate --lint --template-file stacks/payments/template.yaml --region $(or $(REGION),ap-south-1)
 
 format: ## Format Python code with Black (src and scripts)
 	$(PYTHON) -m black $(PY_PATHS)

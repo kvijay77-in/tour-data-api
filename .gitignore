@@ -233,3 +233,5 @@ temp/
 
 # Test data simulation output
 scripts/simulate/output/
+docs/misc/payments-backend-implementation-plan.md
+docs/misc/email-channel-implementation-plan.md

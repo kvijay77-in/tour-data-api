@@ -1,5 +1,5 @@
 # Deployment Guide
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-13_
 
 [← Back to README](../README.md)
 
@@ -120,6 +120,19 @@ sam deploy --config-env test --s3-bucket tour-data-api-sam-test-<account-id>
 ```
 
 > **Prerequisites**: the deploy-access stack for that environment exists and your AWS CLI profile assumes its terminal role. See [AWS credentials and region](#aws-credentials-and-region). Deleting a stack (`make delete`) needs administrator credentials; the deploy roles cannot delete.
+
+---
+
+## Payments nested stack
+
+`sam build` and `sam deploy` handle the nested `PaymentsStack` together with the main stack; there is nothing to deploy separately. `samconfig.toml` passes `CAPABILITY_AUTO_EXPAND` (required for nested stacks) and sets `PaymentAllowedModes` per environment:
+
+| Environment | `PaymentAllowedModes` |
+|---|---|
+| dev, test | `MOCK,SANDBOX` |
+| prod | `LIVE` (any other value fails the deployment) |
+
+> **Before the first deployment that includes `PaymentsStack`:** update the deploy-access stack of that environment ([Step 3](aws-deploy-access-setup.md#step-3-deploy-access-stacks)). Without it the deployment is denied, and a partly created nested stack can only be removed by an administrator.
 
 ---
 
@@ -292,7 +305,8 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 | API Gateway (HTTP API) | 1 | Receives requests from your apps |
 | Cognito User Pools + App Clients | 2 | Management and rider authentication (both managed by this backend) |
 | Lambda Functions | Multiple | Business logic for each API endpoint |
-| Lambda Layer | 1 | Shared utilities across all functions |
+| Lambda Layers | 2 | Shared utilities (all functions); payment modules (created by `PaymentsStack`) |
+| Nested stack | 1 | `PaymentsStack` ([Architecture](../design/architecture.md#payments-stack)) |
 | DynamoDB Tables (shared) | 10 | RiderProfile, RiderTours, RiderCognitoUser, TourMaster, AppConfig, NotificationRule, RiderNotification, MgmtNotification, RiderPushDevice, MgmtPushDevice |
 | S3 Buckets | 2 | Private rider photos and tour artifacts/uploads |
 | SQS Queue (DLQ) | 1 | Push sender event-source failure destination |

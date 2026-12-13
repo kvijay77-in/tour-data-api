@@ -5,7 +5,7 @@ recursive = true
 # Lambda functions import shared modules from the common layer, which is mounted
 # at /opt/python at runtime. Add it to the path so pylint can resolve them.
 # Paths are relative to the repo root, where pylint is run.
-init-hook = "import sys; sys.path.append('src/functions/users'); sys.path.append('src/functions/notifications'); sys.path.append('src/layers/common')"
+init-hook = "import sys; sys.path.append('src/functions/users'); sys.path.append('src/functions/notifications'); sys.path.append('src/layers/common'); sys.path.append('src/layers/payments'); sys.path.append('src/functions/payments')"
 
 [tool.pylint.variables]
 ignored-argument-names = "^context$"

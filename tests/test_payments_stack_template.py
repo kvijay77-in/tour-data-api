@@ -1,0 +1,116 @@
+"""Static checks of the payments nested stack and its wiring into the main stack."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class CloudFormationLoader(yaml.SafeLoader):
+    """Safe YAML loader that retains CloudFormation intrinsic values."""
+
+
+def _construct_cloudformation_tag(loader, _tag_suffix, node):
+    if isinstance(node, ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    if isinstance(node, MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    raise TypeError(f"Unsupported YAML node: {node}")
+
+
+CloudFormationLoader.add_multi_constructor("!", _construct_cloudformation_tag)
+
+
+def _load(relative_path):
+    return yaml.load((ROOT / relative_path).read_text(), Loader=CloudFormationLoader)
+
+
+MAIN = _load("template.yaml")
+PAYMENTS = _load("stacks/payments/template.yaml")
+
+
+def _policy_statements(policy):
+    """Inline statements of one entry of a function's `Policies` list."""
+    return policy.get("Statement", []) if isinstance(policy, dict) else []
+
+
+def _function_violations(name, resource, global_tags):
+    """Rules every payments function must follow."""
+    properties = resource["Properties"]
+    violations = []
+    policies = properties.get("Policies")
+    if not policies:
+        violations.append("no explicit policies")
+    for policy in policies or []:
+        if isinstance(policy, str):
+            violations.append(f"managed policy {policy}")
+        for statement in _policy_statements(policy):
+            actions = statement.get("Action", [])
+            actions = [actions] if isinstance(actions, str) else actions
+            resources = statement.get("Resource", [])
+            resources = resources if isinstance(resources, list) else [resources]
+            data_access = any(
+                a == "*" or a.startswith(("dynamodb:", "s3:")) for a in actions
+            )
+            if data_access and "*" in resources:
+                violations.append("`*` resource on DynamoDB or S3")
+    if {**global_tags, **properties.get("Tags", {})}.get("feature") != "payments":
+        violations.append("missing tag feature: payments")
+    if name.startswith("MockSimulate") and resource.get("Condition") != "MockAllowed":
+        violations.append("mock function without the MockAllowed condition")
+    return violations
+
+
+def test_every_function_follows_the_payments_rules():
+    global_tags = PAYMENTS["Globals"]["Function"]["Tags"]
+    assert global_tags["feature"] == "payments"
+    assert "MockAllowed" in PAYMENTS["Conditions"]
+    for name, resource in PAYMENTS["Resources"].items():
+        if resource["Type"] == "AWS::Serverless::Function":
+            assert not _function_violations(name, resource, global_tags), name
+
+
+@pytest.mark.parametrize(
+    "name, resource, expected",
+    [
+        ("GetOrderFunction", {"Properties": {}}, "no explicit policies"),
+        (
+            "GetOrderFunction",
+            {
+                "Properties": {
+                    "Policies": [
+                        {"Statement": [{"Action": "dynamodb:GetItem", "Resource": "*"}]}
+                    ]
+                }
+            },
+            "`*` resource on DynamoDB or S3",
+        ),
+        (
+            "MockSimulateRiderFunction",
+            {"Properties": {"Policies": [{"DynamoDBReadPolicy": {"TableName": "T"}}]}},
+            "mock function without the MockAllowed condition",
+        ),
+    ],
+)
+def test_rule_check_reports_violations(name, resource, expected):
+    assert expected in _function_violations(name, resource, {"feature": "payments"})
+
+
+def test_main_stack_passes_every_required_parameter():
+    passed = set(MAIN["Resources"]["PaymentsStack"]["Properties"]["Parameters"])
+    declared = PAYMENTS["Parameters"]
+    assert passed <= set(declared)
+    assert {name for name, p in declared.items() if "Default" not in p} <= passed
+
+
+def test_payment_modes_are_restricted_per_environment():
+    assert set(MAIN["Rules"]) >= {"ProdAllowsLiveOnly", "NonProdNeverLive"}
+    assert (
+        MAIN["Parameters"]["PaymentAllowedModes"]["AllowedValues"]
+        == PAYMENTS["Parameters"]["PaymentAllowedModes"]["AllowedValues"]
+    )

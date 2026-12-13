@@ -1,5 +1,5 @@
 # API reference
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 [← Architecture](architecture.md)
 
@@ -9,7 +9,7 @@ This is the single source of truth for backend HTTP paths and request/response c
 
 ## API Structure
 
-**Base URL:** `https://api.{domain}`
+**Base URL:** `https://api.{domain}` (payment endpoints have their own [base URLs](#base-urls))
 
 **Authentication:** JWT tokens from Cognito User Pool
 
@@ -180,6 +180,42 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | Notifications (legacy) | GET | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification list; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ✅ |
 | Notifications (legacy) | POST | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification creation; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ✅ |
 | Notifications (legacy) | PUT | `/v1/tours/{tourId}/notifications/{notificationId}` | Legacy per-tour read-state update; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ❌ |
+| Payments | GET | `/v1/payments/config` | Get the payment switch, mode and merchant display name | [Payments](#payments) | [Example](#get-payment-config) | ✅ | ✅ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders` | Start paying for an activity | [Payments](#payments) | [Example](#create-activity-payment-order) | ❌ | ✅ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/attempts` | Pay a request, or retry a payment | [Payments](#payments) | [Example](#create-payment-attempt) | ❌ | ✅ |
+| Payments | GET | `/v1/tours/{tourId}/payments/orders/{orderId}` | Get one order (rider: own; management: with timeline) | [Payments](#payments) | [Example](#get-payment-order) | ✅ | ✅ |
+| Payments | GET | `/v1/tours/{tourId}/payments/me` | List the rider's orders for a tour | [Payments](#payments) | [Example](#list-my-tour-payments) | ❌ | ✅ |
+| Payments | GET | `/v1/payments/me` | List the rider's orders across tours | [Payments](#payments) | [Example](#list-my-payments) | ❌ | ✅ |
+| Payments | POST | `/v1/payments/mock/simulate` | Drive a mock gateway outcome (dev and test) | [Payments](#payments) | [Example](#simulate-mock-payment) | ✅ | ✅ |
+| Payments | GET | `/v1/payments/settings` | Get payment settings | [Payments](#payments) | [Example](#get-payment-settings) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/settings` | Update payment settings (switch, mode, tuning) | [Payments](#payments) | [Example](#update-payment-settings) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/merchant` | Get the merchant account and credential status | [Payments](#payments) | [Example](#get-payment-merchant) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/merchant` | Update the merchant account | [Payments](#payments) | [Example](#update-payment-merchant) | ✅ | ❌ |
+| Payments | PUT | `/v1/tours/{tourId}/payments/enabled` | Enable or disable payments for a tour | [Payments](#payments) | [Example](#set-tour-payments-enabled) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/summary` | Get payment totals for a tour | [Payments](#payments) | [Example](#get-payment-summary) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/orders` | List and search a tour's orders | [Payments](#payments) | [Example](#list-payment-orders) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/export` | Export a tour's orders as CSV | [Payments](#payments) | [Example](#export-payment-orders) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/offline-payments` | Record a cash or bank-transfer payment | [Payments](#payments) | [Example](#record-offline-payment) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/requests` | Request a payment from participants | [Payments](#payments) | [Example](#create-payment-requests) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/requests/{orderId}/cancel` | Cancel an unpaid request | [Payments](#payments) | [Example](#cancel-payment-request) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/reminders` | Send a payment due reminder | [Payments](#payments) | [Example](#send-payment-reminder) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds` | Refund all or part of a payment | [Payments](#payments) | [Example](#create-refund) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | Retry a failed gateway refund | [Payments](#payments) | [Example](#retry-refund) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/exceptions` | List cases that need an organizer | [Payments](#payments) | [Example](#list-payment-exceptions) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/exceptions/{exceptionId}/resolve` | Resolve an exception with a note | [Payments](#payments) | [Example](#resolve-payment-exception) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/settlements` | List gateway settlements | [Payments](#payments) | [Example](#list-settlements) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/settlements/{settlementId}` | Get a settlement with its lines | [Payments](#payments) | [Example](#get-settlement) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-formats` | List bank CSV formats | [Payments](#payments) | [Example](#list-bank-formats) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/bank-formats/{formatId}` | Create or update a bank CSV format | [Payments](#payments) | [Example](#update-bank-format) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-uploads` | Get an upload URL for a bank statement | [Payments](#payments) | [Example](#create-bank-upload) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-uploads` | List bank statement uploads | [Payments](#payments) | [Example](#list-bank-uploads) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-uploads/{uploadId}` | Get upload status and row errors | [Payments](#payments) | [Example](#get-bank-upload) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-lines` | List bank statement lines | [Payments](#payments) | [Example](#list-bank-lines) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/match` | Match a line manually or confirm a suggestion | [Payments](#payments) | [Example](#match-bank-line) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/unmatch` | Undo a match | [Payments](#payments) | [Example](#unmatch-bank-line) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/ignore` | Ignore a line with a reason | [Payments](#payments) | [Example](#ignore-bank-line) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/reconciliation/report` | Get the reconciliation report | [Payments](#payments) | [Example](#get-reconciliation-report) | ✅ | ❌ |
+| Payments callback | POST | `/v1/payments/callbacks/{provider}` | Gateway provider webhook (public, signature-verified) | [Payments](#payments) | [Example](#payment-gateway-callback) | ❌ | ❌ |
 
 ### Request Contract Tables
 
@@ -394,6 +430,167 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 | `GET /v1/tours/{tourId}/notifications` (legacy; unsupported) | `tourId` (required) | `type` (optional), `riderId` (optional) | None | Present on TourDataApi and RiderApi; handler accepts the `NotificationType` enum and would list broadcast notifications unless a rider is specified. It queries the retired `TypeCreatedAtIndex` when `type` is supplied; see the schema warning below. |
 | `POST /v1/tours/{tourId}/notifications` (legacy; unsupported) | `tourId` (required) | None | Required: `type, title, message`; Optional: `targetRiderId, expiresAt` | Present on TourDataApi and RiderApi; requires `NOTIFICATION_MANAGE`; handler writes the legacy `notificationId/readBy` record shape, which is not supported by the current table schema. |
 | `PUT /v1/tours/{tourId}/notifications/{notificationId}` (legacy; unsupported) | `tourId, notificationId` (required) | None | Required: `profileId` | TourDataApi only; handler marks `profileId` in legacy `readBy` state. The current table key does not match this handler's lookup. |
+
+#### Payments
+
+> **Status: agreed contract, not yet deployed.** The payment endpoints and the [changes to existing APIs](#changes-to-existing-apis-for-payments) are built in phases B2–B13 of the payments backend plan. Design: [Payments](payments.md).
+
+##### Base URLs
+
+Payments has its own HTTP APIs. Paths are relative to these base URLs, not to the existing API base URLs.
+
+| API | Base URL comes from | Token | Used by |
+|---|---|---|---|
+| `PaymentsRiderApi` | SSM `/tour-data-api/<env>/rider/payments-api-endpoint` ([Client app configuration](client-configuration.md)) | Rider pool JWT | Rider app |
+| `PaymentsMgmtApi` | SSM `/tour-data-api/<env>/mgmt/payments-api-endpoint` | Management pool JWT | Management app |
+| `PaymentCallbackApi` | Stack output `PaymentCallbackEndpoint`, entered in the provider dashboard | None; provider signature | Gateway provider |
+
+Where a path exists on both APIs, the base URL decides the caller type and the response.
+
+##### Conventions
+
+- **Envelope:** the standard [success and error envelopes](#response-format). The two CSV responses return `text/csv` without an envelope; their errors use the error envelope.
+- **Money:** integers in paise; currency is `INR`. **Times:** ISO 8601 UTC with `Z`. **Dates:** `YYYY-MM-DD`.
+- **`Idempotency-Key`:** a UUID header, required on `POST` for orders, attempts, offline payments, requests and refunds (`400 IDEMPOTENCY_KEY_REQUIRED`). Create it once per user action and reuse it on network retries. A repeat within 24 hours returns the first result; the same key with a different body is `422 IDEMPOTENCY_KEY_REUSED`. Other endpoints ignore it.
+- **Paging:** `limit` (1-100, default 50) and an opaque `nextToken`; the response's `nextToken` is `null` on the last page.
+- **CORS:** `PaymentsRiderApi` follows `RiderApi`; `PaymentsMgmtApi` follows [management web CORS](#management-web-browser-cors) and also allows `Idempotency-Key`; the callback API has no CORS.
+- **IDs:** `ord_…`, `att_…`, `rfd_…`, `exc_…`, `upl_…`, `stl_…` are opaque strings, as is `lineId`. `eventId`/`occurrenceId` containing `#` must be URL-encoded in paths.
+- **Permissions:** `PAYMENT_VIEW`, `PAYMENT_MANAGE`, `PAYMENT_REFUND`, `PAYMENT_RECONCILE` (management) and `PAYMENT_SELF` (riders, own data only). Another rider's order is `404`, not `403`.
+
+##### Shared shapes
+
+**Order**
+
+```json
+{
+  "orderId": "ord_01JF3K8QZ4", "purpose": "ACTIVITY", "tourId": "TOT-2027",
+  "participantType": "APPLICANT", "participantId": "P12", "profileId": "3f6c2a8e-5b1d-4c7a-9e2f-1a2b3c4d5e6f",
+  "eventId": "EVT-REGISTRATION", "occurrenceId": "EVT-REGISTRATION#2026-12-01#1", "activityId": "ACT-003",
+  "activityKey": "EVT-REGISTRATION#2026-12-01#1#ACT-003",
+  "title": "Tour fee", "notes": null, "amountPaise": 2500000, "currency": "INR",
+  "status": "PAID", "displayStatus": "PARTLY_REFUNDED", "paidPaise": 2500000, "refundedPaise": 500000,
+  "flags": [], "expiresAt": null, "paidAt": "2026-12-05T10:02:11Z",
+  "createdAt": "2026-12-05T10:00:40Z", "updatedAt": "2026-12-06T08:00:00Z",
+  "latestAttempt": {
+    "attemptId": "att_01JF3K8R7M", "channel": "UPI_INTENT", "status": "SUCCESS", "provider": "mock", "mode": "MOCK",
+    "utr": "412345678901", "maskedVpa": "ri****@okaxis", "failureCode": null,
+    "offlineMethod": null, "offlineReference": null, "paidOn": null, "createdAt": "2026-12-05T10:00:41Z"
+  },
+  "refunds": [
+    { "refundId": "rfd_01JF5B2C9D", "attemptId": "att_01JF3K8R7M", "amountPaise": 500000, "status": "SUCCESS",
+      "mode": "GATEWAY", "createdAt": "2026-12-06T07:59:00Z" }
+  ]
+}
+```
+
+| Field | Values and rules |
+|---|---|
+| `purpose` | `ACTIVITY` or `REQUEST`. For requests the event, occurrence, activity and `activityKey` fields are `null` |
+| `participantType`, `participantId` | `TOUR_RIDER` or `APPLICANT`, with the ID the order was created with. An applicant's order keeps the pre-registration ID after a Rider ID is allocated |
+| `status` | `OPEN`, `IN_PROGRESS`, `PAID`, `EXPIRED`, `CANCELLED`, `REVERSED` |
+| `displayStatus` | Same as `status`, except a `PAID` order shows `PARTLY_REFUNDED` or `REFUNDED` |
+| `paidPaise` | Total of all successful attempts. It exceeds `amountPaise` when a duplicate payment was received, and is non-zero on an `EXPIRED` or `CANCELLED` order that was paid late |
+| `flags` | `LATE_COMPLETION`, `DUPLICATE`, `OVERPAID` |
+| `latestAttempt` | The attempt that paid the order once it is `PAID` or `REVERSED`, otherwise the newest attempt; `null` when there is none |
+| Attempt `channel` | `UPI_INTENT` or `OFFLINE` (`provider` and `mode` are `null` for offline; `offlineMethod` is `CASH` or `BANK_TRANSFER`) |
+| Attempt `status` | `INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `EXPIRED`, `UNKNOWN`, `REVERSED` |
+| Attempt `failureCode` | `USER_CANCELLED`, `DECLINED`, `INSUFFICIENT_FUNDS`, `TIMEOUT`, `RISK_REJECTED`, `GATEWAY_ERROR`, `UNKNOWN` |
+| Refund `status`, `mode` | `REQUESTED`, `PENDING`, `SUCCESS`, `FAILED`; `GATEWAY` or `OUTSIDE_GATEWAY` |
+
+Rider responses omit `profileId`, refund reasons, staff actors and the timeline. Management order **details** add `participantName`, `attempts[]` (all attempts), `reversals[]` (`reversalId`, `attemptId`, `type` `REVERSAL`/`DISPUTE`, `status` `OPEN`/`WON`/`LOST`/`REVERSED`, `amountPaise`, `occurredAt`), `timeline[]`, and `reason`, `reference`, `requestedBy` on each refund. A timeline entry is `{ at, type, actor, from, to, details }`; `actor` is `SYSTEM`, `GATEWAY`, a staff `sub` or a `profileId`. Clients show an unknown `type` as it is.
+
+**Session** (returned with a new or still-pending attempt). `payload` is provider-specific and passed unchanged to the app's launcher:
+
+```json
+{ "attemptId": "att_01JF3K8R7M", "provider": "mock", "mode": "MOCK", "expiresAt": "2026-12-05T10:15:41Z",
+  "payload": { "mockSessionId": "mock_ses_01JF3K8R7M", "providerOrderRef": "mock_ord_01JF3K8R7M", "amountPaise": 2500000,
+               "payeeName": "Cycling Tour (Mock)", "upiIntentUri": "upi://pay?pa=mock@upi&am=25000.00&cu=INR" } }
+```
+
+##### Request contracts
+
+Rider endpoints (`PaymentsRiderApi`, `PAYMENT_SELF`):
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `POST /v1/tours/{tourId}/payments/orders` | `tourId` | None | Required: `eventId, occurrenceId, activityId` | `Idempotency-Key`. Payments must be available (`409 PAYMENTS_DISABLED`) and the activity must require payment (`409 PAYMENT_NOT_REQUIRED`). All self-record checks run first and return their usual [event errors](#error-codes) unchanged. The amount comes from the activity; no amount is accepted. One order per participant per activity per occurrence: `409 ALREADY_PAID`; a still-pending attempt is returned with `200`. Returns `201 { order, session }`. Rate limited (`429 PAYMENT_RATE_LIMITED`) |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/attempts` | `tourId, orderId` | None | None | `Idempotency-Key`. Own order. Same switch, rate limit and, for activity orders, self-record checks. `409 ALREADY_PAID`; `409 ORDER_NOT_PAYABLE` for `EXPIRED`, `CANCELLED` or `REVERSED`. A still-pending attempt is returned with `200`; otherwise `201 { order, session }` |
+| `GET /v1/tours/{tourId}/payments/orders/{orderId}` | `tourId, orderId` | None | None | Own order only. Returns `{ order }`. Poll this after the UPI app returns |
+| `GET /v1/tours/{tourId}/payments/me` | `tourId` | None | None | Returns `{ orders }`: the caller's activity and request orders under their pre-registration ID and Rider ID, newest first |
+| `GET /v1/payments/me` | None | `limit`, `nextToken` | None | Returns `{ orders, nextToken }` across tours; each order adds `tourName` |
+
+Both APIs:
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `GET /v1/payments/config` | None | None | None | Any signed-in user. `{ enabled, mode, merchantDisplayName }`; `enabled` is the platform switch combined with the allowed modes. A tour is payable when `enabled` and the tour's `paymentsEnabled` are both true |
+| `POST /v1/payments/mock/simulate` | None | None | Required: `tourId, orderId, attemptId, outcome` | Deployed only where `MOCK` is an allowed mode. Rider: own order (`PAYMENT_SELF`); management: `PAYMENT_MANAGE`. The attempt must be a `mock` attempt (`400 VALIDATION_ERROR`). `outcome`: `SUCCESS`, `FAILURE`, `PENDING`, `CANCEL`, `TIMEOUT`; test outcomes `DROP_CALLBACK`, `DUPLICATE_SUCCESS`, `LATE_SUCCESS`, `REVERSAL`, `REFUND_FAIL` (a later gateway refund of the attempt fails). Returns `202 { attemptId, outcome }`; the result arrives through the callback or the status poller |
+
+Management setup (`PaymentsMgmtApi`, `PAYMENT_MANAGE`):
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `GET /v1/payments/settings` | None | None | None | Returns the settings with `allowedModes` |
+| `PUT /v1/payments/settings` | None | None | Any of: `enabled, mode, maxAmountPaise, sessionTtlMinutes, pollIntervalMinutes, pollBackoffMinutes, pollLimitHours, settlementFetchHourIst, settlementMissingAfterDays, riderRateLimit, mock` | Partial update. `mode` must be in `allowedModes` (`422 MODE_NOT_ALLOWED`). `enabled` boolean; `maxAmountPaise` ≥ 100; other numbers are positive integers; `pollBackoffMinutes` is a non-empty list; `settlementFetchHourIst` 0-23; `riderRateLimit` is `{ count, windowMinutes }`; `mock` is `{ feeBps, taxBps, refundDelaySeconds }`. Audited; takes effect within 60 seconds. Returns the settings |
+| `GET /v1/payments/merchant` | None | None | None | Merchant fields plus `credentials { provider, mode, configured, missing[] }`. Parameter names only; values are never read or returned |
+| `PUT /v1/payments/merchant` | None | None | Any of: `merchantId, displayName, payeeVpa, settlementAccountMasked, provider, contactName, contactEmail, contactPhone` | Partial update, audited. `payeeVpa` in `name@handle` form; `settlementAccountMasked` may show at most the last 4 digits. No credentials are accepted |
+| `PUT /v1/tours/{tourId}/payments/enabled` | `tourId` | None | Required: `enabled` (boolean) | `404 TOUR_NOT_FOUND`, `409 TOUR_NOT_PROVISIONED`. Returns `{ tourId, paymentsEnabled }`. The tour update API does not accept `paymentsEnabled` |
+
+Management orders, requests and refunds (`PaymentsMgmtApi`):
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `GET /v1/tours/{tourId}/payments/summary` | `tourId` | None | None | `PAYMENT_VIEW`. Returns `totals`, `byActivity[]`, `byRequest[]` (grouped by title), each with `collectedPaise, pendingPaise, failedPaise, refundedPaise, netPaise`, and `openExceptions`. `collected` = `paidPaise`; `failed` = amount of `OPEN` orders whose newest attempt `FAILED` or `EXPIRED`; `pending` = amount of other `OPEN` and `IN_PROGRESS` orders; `net` = collected − refunded |
+| `GET /v1/tours/{tourId}/payments/orders` | `tourId` | `status`, `purpose`, `eventId`, `activityId`, `participantId`, `from`, `to` (created date), `q` (name, participant ID, UTR, reference; ≤ 100), `limit`, `nextToken` | None | `PAYMENT_VIEW`. Returns `{ orders, nextToken }`; each order adds `participantName` |
+| `GET /v1/tours/{tourId}/payments/orders/{orderId}` | `tourId, orderId` | None | None | `PAYMENT_VIEW`. Returns `{ order }` with the management details |
+| `GET /v1/tours/{tourId}/payments/export` | `tourId` | Same filters as the list, without paging | None | `PAYMENT_VIEW`. `text/csv`; cells starting with `=`, `+`, `-` or `@` are escaped |
+| `POST /v1/tours/{tourId}/payments/offline-payments` | `tourId` | None | Either `orderId`, or `eventId, occurrenceId, activityId, participantType, participantId`; and `method, reference, paidOn` | `PAYMENT_MANAGE`; `Idempotency-Key`. Allowed when payments are off. `method` `CASH`/`BANK_TRANSFER`; `reference` 1-100 characters; `paidOn` not in the future. The amount is the order or activity amount. Eligibility, prerequisite, sequence and duplicate checks apply; the activity window does not (a late record is flagged). `409 ALREADY_PAID`, `409 ORDER_NOT_PAYABLE`, `409 PAYMENT_IN_PROGRESS` while an online attempt is pending. Returns `201 { order }` |
+| `POST /v1/tours/{tourId}/payments/requests` | `tourId` | None | Required: `participants[] {participantType, participantId}, title, amountPaise, expiresAt`; Optional: `notes` | `PAYMENT_MANAGE`; `Idempotency-Key`. Payments must be available (`409 PAYMENTS_DISABLED`). Tour `OPEN`, `ACTIVE` or `COMPLETED` (`409 TOUR_NOT_OPEN_FOR_REQUESTS`). 1-200 participants without repeats; `title` 1-100, `notes` ≤ 500; `amountPaise` 100 to `maxAmountPaise`; `expiresAt` in the future. All participants are validated before anything is written (`404 PARTICIPANT_NOT_FOUND`). Returns `201 { orders }` |
+| `POST /v1/tours/{tourId}/payments/requests/{orderId}/cancel` | `tourId, orderId` | None | Optional: `reason` (≤ 500) | `PAYMENT_MANAGE`. Only an `OPEN` request (`409 REQUEST_NOT_CANCELLABLE`). Returns `{ order }` |
+| `POST /v1/tours/{tourId}/payments/reminders` | `tourId` | None | Either `orderIds[]`, or `eventId, activityId` | `PAYMENT_MANAGE`. Recipients have an `OPEN` request or an unpaid, payable activity. At most 1000 recipients. Returns `{ recipients, truncated }` |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds` | `tourId, orderId` | None | Required: `amountPaise, reason, mode`; `reference` for `OUTSIDE_GATEWAY`; Optional: `attemptId` | `PAYMENT_REFUND`; `Idempotency-Key`. `attemptId` picks the payment to refund (needed to refund a duplicate); default is the attempt that paid the order. `amountPaise` ≤ what that attempt paid less its successful and pending refunds (`422 REFUND_EXCEEDS_PAID`). `GATEWAY` only for UPI attempts (`422 REFUND_MODE_NOT_ALLOWED`). `reason` 1-500. `OUTSIDE_GATEWAY` is `SUCCESS` at once; `GATEWAY` starts `PENDING`. Returns `201 { refund, order }` |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | `tourId, orderId, refundId` | None | None | `PAYMENT_REFUND`. Only a `FAILED` gateway refund (`409 PAYMENT_STATE_CHANGED`). Keeps the `refundId`. Returns `{ refund }` |
+
+Exceptions and reconciliation (`PaymentsMgmtApi`):
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `GET /v1/payments/exceptions` | None | `tourId`, `type`, `status` (`OPEN` default, `RESOLVED`), `limit`, `nextToken` | None | `PAYMENT_VIEW`. Returns `{ exceptions, nextToken }`. `type`: `UNKNOWN_ATTEMPT`, `DUPLICATE_PAYMENT`, `OVERPAYMENT`, `LATE_COMPLETION`, `STATUS_NOT_APPLIED`, `REFUND_FAILED`, `REVERSAL`, `DISPUTE`, `SETTLEMENT_MISSING`, `SETTLEMENT_MISMATCH`, `SETTLEMENT_UNKNOWN`, `BANK_LINE_UNMATCHED`. `BANK_LINE_UNMATCHED` entries are listed only for callers with `PAYMENT_RECONCILE`, have a `lineId` and no `exceptionId`, and clear when the line is matched or ignored |
+| `POST /v1/payments/exceptions/{exceptionId}/resolve` | `exceptionId` | None | Required: `note` (1-500) | `PAYMENT_MANAGE`. `409 PAYMENT_STATE_CHANGED` when already resolved. Returns `{ exception }`. Resolving records the note; it moves no money |
+| `GET /v1/payments/settlements` | None | `from`, `to`, `status` (`UNMATCHED`, `SUGGESTED`, `MATCHED` bank match), `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ settlements, nextToken }` |
+| `GET /v1/payments/settlements/{settlementId}` | `settlementId` | None | None | `PAYMENT_RECONCILE`. Returns `{ settlement }` with `lines[]`; line `type` `PAYMENT`/`REFUND`, `result` `SETTLED`, `AMOUNT_MISMATCH` or `UNKNOWN` |
+| `GET /v1/payments/bank-formats` | None | None | None | `PAYMENT_RECONCILE`. Returns `{ formats }` |
+| `PUT /v1/payments/bank-formats/{formatId}` | `formatId` (`[A-Z0-9_-]{1,40}`) | None | Required: `headers {date, type, description, debit, credit}, headerRowIndex, delimiter, dateFormats[], decimalSeparator, referencePatterns, maxFileBytes` | `PAYMENT_RECONCILE`. Creates or replaces. `referencePatterns` is `{ utr, settlementId: { <provider>: pattern } }`; each pattern is a valid regular expression of at most 200 characters; `maxFileBytes` ≤ 5242880. Returns `{ format }` |
+| `POST /v1/payments/bank-uploads` | None | None | Required: `formatId, fileName, sha256` (hex) | `PAYMENT_RECONCILE`. `404 BANK_FORMAT_NOT_FOUND`; `409 BANK_FILE_DUPLICATE` when the file was already processed (`details.uploadId`). Returns `{ uploadId, uploadUrl, expiresAt }`; `PUT` the file with `Content-Type: text/csv` |
+| `GET /v1/payments/bank-uploads` | None | `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ uploads, nextToken }`, newest first |
+| `GET /v1/payments/bank-uploads/{uploadId}` | `uploadId` | None | None | `PAYMENT_RECONCILE`. `status`: `PENDING`, `PROCESSING`, `COMPLETED`, `REJECTED`, `FAILED`. `REJECTED` lists `rowErrors[] {row, code, message}` (`row` 0 = whole file) and nothing is applied |
+| `GET /v1/payments/bank-lines` | None | `status` (`MATCHED`, `SUGGESTED`, `UNMATCHED`, `IGNORED`, `MANUAL`), `uploadId`, `from`, `to`, `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ lines, nextToken }`; `SUGGESTED` lines carry `suggestions[]` targets |
+| `POST /v1/payments/bank-lines/{lineId}/match` | `lineId` | None | Required: `targets[] {type, id}`, with `tourId, orderId` for `OFFLINE_ATTEMPT` and `REFUND` | `PAYMENT_RECONCILE`. `type` `SETTLEMENT`, `OFFLINE_ATTEMPT` or `REFUND`; several targets only for offline attempts. Credits match settlements or offline attempts; debits match outside-gateway refunds. Confirming a suggestion is a match with its targets. An amount difference is allowed and reported as short or excess. `409 BANK_LINE_ALREADY_MATCHED`. Returns `{ line }` with status `MANUAL` |
+| `POST /v1/payments/bank-lines/{lineId}/unmatch` | `lineId` | None | None | `PAYMENT_RECONCILE`. Returns the line to `UNMATCHED` (`409 PAYMENT_STATE_CHANGED` when it has no match and is not ignored) |
+| `POST /v1/payments/bank-lines/{lineId}/ignore` | `lineId` | None | Required: `reason` (1-500) | `PAYMENT_RECONCILE`. An unmatched or suggested line only (`409 BANK_LINE_ALREADY_MATCHED`) |
+| `GET /v1/payments/reconciliation/report` | None | `from`, `to` (required), `format` (`json` default, `csv`) | None | `PAYMENT_RECONCILE`. `json`: `credits` and `debits`, each with `matched`, `unmatched`, `ignored` (`{ count, amountPaise }`), plus `shortPaise`, `excessPaise`. `csv`: one row per bank line |
+
+Gateway callback (`PaymentCallbackApi`):
+
+| Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
+|---|---|---|---|---|
+| `POST /v1/payments/callbacks/{provider}` | `provider` | None | Provider-defined | No JWT. The provider's signature is checked before the body has any effect (`401 PAYMENT_SIGNATURE_INVALID`). Body ≤ 64 KB (`413 PAYLOAD_TOO_LARGE`); unknown provider `404 PAYMENT_PROVIDER_UNKNOWN`. Throttled. Repeats return `200` and change nothing; `200` is returned only after the change is stored, otherwise `500` so the provider retries. Mock headers: `X-Mock-Timestamp` and `X-Mock-Signature` (HMAC-SHA256 of `<timestamp>.<raw body>`, 5-minute window) |
+
+##### Changes to existing APIs for payments
+
+These apply to the existing management and rider base URLs.
+
+| Where | Change |
+|---|---|
+| Tour responses (`/v1/tours*`) | Add `paymentsEnabled` (boolean, `false` when never set) |
+| Event definition create, update, get | Activity may carry `payment: { enabled, amountPaise, description, onSuccessStatus? }`. `amountPaise` ≥ 100 and ≤ `maxAmountPaise`; `description` ≤ 200; only on activities with no effect or `CAPTURE_INPUT` without per-option prices (`422 PAYMENT_NOT_ALLOWED_FOR_EFFECT`); `onSuccessStatus` only on `APPLICANT` events and allowed from every `eligibleStatuses` value; enabling payment sets `selfServiceAllowed` (`422 PAYMENT_REQUIRES_SELF_SERVICE` when sent as `false`). The definition returns a read-only `paymentLockedAt`; after it, payment changes and removing the activity are `409 PAYMENT_LOCKED` |
+| Activity override update | Payment fields are rejected (`422 PAYMENT_NOT_OVERRIDABLE`) |
+| Event bootstrap | A payment activity adds `payment: { amountPaise, description }` |
+| Records and rider progress | New `method` value `PAYMENT` (offline payments use `MANUAL`); payment records add `paymentOrderId` and may have `lateCompletion: true` |
+| Rider self-record | Completing a payment activity is `409 PAYMENT_REQUIRED`; opting out is unchanged |
+| Staff record and scan | On a payment activity `409 USE_OFFLINE_PAYMENT` |
+| Record cancel (staff and rider) | A payment record is `409 PAYMENT_RECORD_NOT_CANCELLABLE` |
+| Tour archive | `409 PAYMENTS_NOT_SETTLED` while an order or refund is not final |
 
 ### API Examples
 
@@ -3408,6 +3605,489 @@ Content-Type: application/json
 DELETE /v1/admin/notification-rules/PIT_STOP_OPENED
 ```
 
+#### Payments Examples
+
+Paths are relative to the [payments base URLs](#base-urls). `{ ... }` stands for an object shown under [Shared shapes](#shared-shapes).
+
+##### Get Payment Config
+
+```http
+GET /v1/payments/config
+```
+
+Response `200 OK`:
+```json
+{ "enabled": true, "mode": "MOCK", "merchantDisplayName": "Cycling Tour (Mock)" }
+```
+
+##### Create Activity Payment Order
+
+```http
+POST /v1/tours/TOT-2027/payments/orders
+Idempotency-Key: 6b1f0c2e-8a4d-4f7b-9c3a-2d5e7f901a23
+```
+```json
+{ "eventId": "EVT-REGISTRATION", "occurrenceId": "EVT-REGISTRATION#2026-12-01#1", "activityId": "ACT-003" }
+```
+
+Response `201 Created` (`200 OK` when a pending attempt already exists):
+```json
+{ "order": { "orderId": "ord_01JF3K8QZ4", "status": "IN_PROGRESS", "...": "..." },
+  "session": { "attemptId": "att_01JF3K8R7M", "provider": "mock", "mode": "MOCK", "expiresAt": "2026-12-05T10:15:41Z", "payload": { ... } } }
+```
+
+##### Create Payment Attempt
+
+```http
+POST /v1/tours/TOT-2027/payments/orders/ord_01JF3K8QZ4/attempts
+Idempotency-Key: 0d9a7e31-5c2b-4a68-b1f4-83e6c0a2d9b5
+```
+
+Response `201 Created`: `{ "order": { ... }, "session": { ... } }`.
+
+##### Get Payment Order
+
+```http
+GET /v1/tours/TOT-2027/payments/orders/ord_01JF3K8QZ4
+```
+
+Response `200 OK` (rider): `{ "order": { ... } }`. On the management API the order also has:
+```json
+{
+  "order": {
+    "orderId": "ord_01JF3K8QZ4", "participantName": "John Doe", "attempts": [ { ... } ], "reversals": [],
+    "refunds": [ { "refundId": "rfd_01JF5B2C9D", "amountPaise": 500000, "status": "SUCCESS", "mode": "GATEWAY",
+                   "reason": "Room downgrade", "requestedBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7" } ],
+    "timeline": [ { "at": "2026-12-05T10:02:11Z", "type": "ATTEMPT_SUCCEEDED", "actor": "GATEWAY",
+                    "from": "IN_PROGRESS", "to": "PAID", "details": { "attemptId": "att_01JF3K8R7M" } } ]
+  }
+}
+```
+
+##### List My Tour Payments
+
+```http
+GET /v1/tours/TOT-2027/payments/me
+```
+
+Response `200 OK`: `{ "orders": [ { ... } ] }`.
+
+##### List My Payments
+
+```http
+GET /v1/payments/me?limit=20
+```
+
+Response `200 OK`:
+```json
+{ "orders": [ { "orderId": "ord_01JF3K8QZ4", "tourName": "Tour of Tamil Nadu 2027", "...": "..." } ], "nextToken": null }
+```
+
+##### Simulate Mock Payment
+
+```http
+POST /v1/payments/mock/simulate
+```
+```json
+{ "tourId": "TOT-2027", "orderId": "ord_01JF3K8QZ4", "attemptId": "att_01JF3K8R7M", "outcome": "SUCCESS" }
+```
+
+Response `202 Accepted`: `{ "attemptId": "att_01JF3K8R7M", "outcome": "SUCCESS" }`.
+
+##### Get Payment Settings
+
+```http
+GET /v1/payments/settings
+```
+
+Response `200 OK`:
+```json
+{
+  "enabled": true, "mode": "MOCK", "allowedModes": ["MOCK", "SANDBOX"],
+  "maxAmountPaise": 50000000, "sessionTtlMinutes": 15, "pollIntervalMinutes": 5,
+  "pollBackoffMinutes": [1, 2, 5, 10, 30, 60, 120, 240, 480, 720], "pollLimitHours": 48,
+  "settlementFetchHourIst": 10, "settlementMissingAfterDays": 3,
+  "riderRateLimit": { "count": 10, "windowMinutes": 5 },
+  "mock": { "feeBps": 200, "taxBps": 1800, "refundDelaySeconds": 60 },
+  "updatedAt": "2026-12-01T06:00:00Z", "updatedBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+}
+```
+
+##### Update Payment Settings
+
+```http
+PUT /v1/payments/settings
+```
+```json
+{ "enabled": true, "mode": "SANDBOX" }
+```
+
+Response `200 OK`: the settings, as in [Get Payment Settings](#get-payment-settings).
+
+##### Get Payment Merchant
+
+```http
+GET /v1/payments/merchant
+```
+
+Response `200 OK`:
+```json
+{
+  "merchantId": "MRC-001", "displayName": "Cycling Tour", "payeeVpa": "cyclingtour@okaxis",
+  "settlementAccountMasked": "XXXXXX4321", "provider": "example", "contactName": "Asha Kumar",
+  "contactEmail": "payments@example.com", "contactPhone": "+919800000000",
+  "updatedAt": "2026-12-01T06:05:00Z", "updatedBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "credentials": { "provider": "example", "mode": "SANDBOX", "configured": false, "missing": ["api-key-secret"] }
+}
+```
+
+##### Update Payment Merchant
+
+```http
+PUT /v1/payments/merchant
+```
+```json
+{ "displayName": "Cycling Tour", "payeeVpa": "cyclingtour@okaxis" }
+```
+
+Response `200 OK`: the merchant, as in [Get Payment Merchant](#get-payment-merchant).
+
+##### Set Tour Payments Enabled
+
+```http
+PUT /v1/tours/TOT-2027/payments/enabled
+```
+```json
+{ "enabled": true }
+```
+
+Response `200 OK`: `{ "tourId": "TOT-2027", "paymentsEnabled": true }`.
+
+##### Get Payment Summary
+
+```http
+GET /v1/tours/TOT-2027/payments/summary
+```
+
+Response `200 OK`:
+```json
+{
+  "tourId": "TOT-2027",
+  "totals": { "collectedPaise": 5150000, "pendingPaise": 2500000, "failedPaise": 150000, "refundedPaise": 500000, "netPaise": 4650000 },
+  "byActivity": [ { "eventId": "EVT-REGISTRATION", "activityId": "ACT-003", "title": "Tour fee",
+                    "collectedPaise": 5000000, "pendingPaise": 2500000, "failedPaise": 0, "refundedPaise": 500000, "netPaise": 4500000 } ],
+  "byRequest": [ { "title": "Jersey", "collectedPaise": 150000, "pendingPaise": 0, "failedPaise": 150000, "refundedPaise": 0, "netPaise": 150000 } ],
+  "openExceptions": 1
+}
+```
+
+##### List Payment Orders
+
+```http
+GET /v1/tours/TOT-2027/payments/orders?status=PAID&purpose=ACTIVITY&limit=20
+```
+
+Response `200 OK`:
+```json
+{ "orders": [ { "orderId": "ord_01JF3K8QZ4", "participantName": "John Doe", "...": "..." } ], "nextToken": null }
+```
+
+##### Export Payment Orders
+
+```http
+GET /v1/tours/TOT-2027/payments/export?status=PAID
+```
+
+Response `200 OK` (`Content-Type: text/csv`):
+```csv
+orderId,purpose,participantType,participantId,participantName,title,amount,status,paid,refunded,paidAt,channel,utr
+ord_01JF3K8QZ4,ACTIVITY,APPLICANT,P12,John Doe,Tour fee,25000.00,PARTLY_REFUNDED,25000.00,5000.00,2026-12-05T10:02:11Z,UPI_INTENT,412345678901
+```
+
+CSV amounts are in rupees with two decimals.
+
+##### Record Offline Payment
+
+```http
+POST /v1/tours/TOT-2027/payments/offline-payments
+Idempotency-Key: 4f2a9c7d-1e6b-4b90-a3d8-5c0f7e2b6a14
+```
+```json
+{
+  "eventId": "EVT-REGISTRATION", "occurrenceId": "EVT-REGISTRATION#2026-12-01#1", "activityId": "ACT-003",
+  "participantType": "APPLICANT", "participantId": "P14",
+  "method": "CASH", "reference": "RCPT-0042", "paidOn": "2026-12-05"
+}
+```
+
+Response `201 Created`: `{ "order": { ... } }` with `status` `PAID` and an `OFFLINE` `latestAttempt`.
+
+##### Create Payment Requests
+
+```http
+POST /v1/tours/TOT-2027/payments/requests
+Idempotency-Key: b8c4e2a1-7d93-4c56-8f0e-1a9b3d5c7e42
+```
+```json
+{
+  "participants": [ { "participantType": "TOUR_RIDER", "participantId": "R57" } ],
+  "title": "Jersey", "amountPaise": 150000, "expiresAt": "2026-12-20T18:29:59Z", "notes": "Size as registered"
+}
+```
+
+Response `201 Created`: `{ "orders": [ { ... } ] }`, each with `purpose` `REQUEST` and `status` `OPEN`.
+
+##### Cancel Payment Request
+
+```http
+POST /v1/tours/TOT-2027/payments/requests/ord_01JF4M2N8P/cancel
+```
+```json
+{ "reason": "Raised by mistake" }
+```
+
+Response `200 OK`: `{ "order": { ... } }` with `status` `CANCELLED`.
+
+##### Send Payment Reminder
+
+```http
+POST /v1/tours/TOT-2027/payments/reminders
+```
+```json
+{ "eventId": "EVT-REGISTRATION", "activityId": "ACT-003" }
+```
+
+Response `200 OK`: `{ "recipients": 12, "truncated": false }`.
+
+##### Create Refund
+
+```http
+POST /v1/tours/TOT-2027/payments/orders/ord_01JF3K8QZ4/refunds
+Idempotency-Key: 2c7e5a90-3b1f-4d84-9a6c-e0f2b4d86c17
+```
+```json
+{ "amountPaise": 500000, "reason": "Room downgrade", "mode": "GATEWAY" }
+```
+
+Response `201 Created`:
+```json
+{ "refund": { "refundId": "rfd_01JF5B2C9D", "attemptId": "att_01JF3K8R7M", "amountPaise": 500000, "status": "PENDING",
+              "mode": "GATEWAY", "reason": "Room downgrade", "createdAt": "2026-12-06T07:59:00Z" },
+  "order": { ... } }
+```
+
+##### Retry Refund
+
+```http
+POST /v1/tours/TOT-2027/payments/orders/ord_01JF3K8QZ4/refunds/rfd_01JF5B2C9D/retry
+```
+
+Response `200 OK`: `{ "refund": { ... } }` with `status` `PENDING`.
+
+##### List Payment Exceptions
+
+```http
+GET /v1/payments/exceptions?tourId=TOT-2027&status=OPEN
+```
+
+Response `200 OK`:
+```json
+{
+  "exceptions": [
+    { "exceptionId": "exc_01JF6C3D0E", "type": "DUPLICATE_PAYMENT", "status": "OPEN", "tourId": "TOT-2027",
+      "orderId": "ord_01JF3K8QZ4", "details": { "attemptId": "att_01JF6C3CZZ", "amountPaise": 2500000 },
+      "createdAt": "2026-12-07T09:00:00Z" }
+  ],
+  "nextToken": null
+}
+```
+
+`details` holds the IDs the case refers to (`attemptId`, `refundId`, `settlementId`).
+
+##### Resolve Payment Exception
+
+```http
+POST /v1/payments/exceptions/exc_01JF6C3D0E/resolve
+```
+```json
+{ "note": "Duplicate refunded through the gateway" }
+```
+
+Response `200 OK`: `{ "exception": { "exceptionId": "exc_01JF6C3D0E", "status": "RESOLVED", "note": "...", "resolvedAt": "2026-12-07T10:00:00Z", "resolvedBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7" } }`.
+
+##### List Settlements
+
+```http
+GET /v1/payments/settlements?from=2026-12-01&to=2026-12-07
+```
+
+Response `200 OK`:
+```json
+{
+  "settlements": [
+    { "settlementId": "stl_01JF7D4E1F", "provider": "mock", "providerRef": "mock_stl_20261205", "utr": "512345678901",
+      "date": "2026-12-06", "grossPaise": 2500000, "feesPaise": 50000, "taxPaise": 9000, "netPaise": 2441000,
+      "bankMatchStatus": "UNMATCHED" }
+  ],
+  "nextToken": null
+}
+```
+
+##### Get Settlement
+
+```http
+GET /v1/payments/settlements/stl_01JF7D4E1F
+```
+
+Response `200 OK`: `{ "settlement": { ... } }`, the list entry plus:
+```json
+{ "lines": [ { "type": "PAYMENT", "providerRef": "mock_txn_01JF3K8R7M", "tourId": "TOT-2027", "orderId": "ord_01JF3K8QZ4",
+               "attemptId": "att_01JF3K8R7M", "grossPaise": 2500000, "feePaise": 50000, "taxPaise": 9000,
+               "netPaise": 2441000, "result": "SETTLED" } ] }
+```
+
+##### List Bank Formats
+
+```http
+GET /v1/payments/bank-formats
+```
+
+Response `200 OK`:
+```json
+{
+  "formats": [
+    { "formatId": "DEFAULT",
+      "headers": { "date": "date", "type": "transaction type", "description": "description", "debit": "debit amount", "credit": "credit amount" },
+      "headerRowIndex": 0, "delimiter": ",", "dateFormats": ["DD/MM/YYYY", "YYYY-MM-DD"], "decimalSeparator": ".",
+      "referencePatterns": { "utr": "\\b\\d{12}\\b", "settlementId": { "mock": "mock_stl_\\d{8}" } },
+      "maxFileBytes": 5242880, "edited": false }
+  ]
+}
+```
+
+##### Update Bank Format
+
+```http
+PUT /v1/payments/bank-formats/AXIS
+```
+
+Body: the format fields shown in [List Bank Formats](#list-bank-formats), without `formatId` and `edited`. Response `200 OK`: `{ "format": { ... } }`.
+
+##### Create Bank Upload
+
+```http
+POST /v1/payments/bank-uploads
+```
+```json
+{ "formatId": "DEFAULT", "fileName": "december.csv", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }
+```
+
+Response `200 OK`:
+```json
+{ "uploadId": "upl_01JF8E5F2G", "uploadUrl": "https://<payments-bucket>.s3.amazonaws.com/bank-uploads/upl_01JF8E5F2G.csv?X-Amz-...", "expiresAt": "2026-12-07T09:15:00Z" }
+```
+
+##### List Bank Uploads
+
+```http
+GET /v1/payments/bank-uploads
+```
+
+Response `200 OK`: `{ "uploads": [ { ... } ], "nextToken": null }`, each as in [Get Bank Upload](#get-bank-upload) without `rowErrors`.
+
+##### Get Bank Upload
+
+```http
+GET /v1/payments/bank-uploads/upl_01JF8E5F2G
+```
+
+Response `200 OK`:
+```json
+{
+  "uploadId": "upl_01JF8E5F2G", "formatId": "DEFAULT", "fileName": "december.csv", "status": "COMPLETED",
+  "counts": { "rows": 8, "matched": 4, "suggested": 1, "unmatched": 3, "skipped": 0 },
+  "errorCount": 0, "rowErrors": [], "createdAt": "2026-12-07T09:00:00Z",
+  "createdBy": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "processedAt": "2026-12-07T09:00:20Z"
+}
+```
+
+`rowErrors[].code`: `FILE_TOO_LARGE`, `INVALID_ENCODING`, `INVALID_HEADER`, `EMPTY_FILE`, `MALFORMED_ROW`, `INVALID_DATE`, `INVALID_AMOUNT`, `PROCESSING_TIMEOUT`, `PROCESSING_ERROR`.
+
+##### List Bank Lines
+
+```http
+GET /v1/payments/bank-lines?uploadId=upl_01JF8E5F2G&status=SUGGESTED
+```
+
+Response `200 OK`:
+```json
+{
+  "lines": [
+    { "lineId": "upl_01JF8E5F2G-0003", "uploadId": "upl_01JF8E5F2G", "row": 3, "date": "2026-12-06", "type": "NEFT",
+      "description": "NEFT from J DOE", "debitPaise": 0, "creditPaise": 2500000, "extractedRef": null,
+      "matchStatus": "SUGGESTED", "matchedTo": [], "history": [],
+      "suggestions": [ { "type": "OFFLINE_ATTEMPT", "tourId": "TOT-2027", "orderId": "ord_01JF9F6G3H", "id": "att_01JF9F6G4J" } ] }
+  ],
+  "nextToken": null
+}
+```
+
+##### Match Bank Line
+
+```http
+POST /v1/payments/bank-lines/upl_01JF8E5F2G-0003/match
+```
+```json
+{ "targets": [ { "type": "OFFLINE_ATTEMPT", "tourId": "TOT-2027", "orderId": "ord_01JF9F6G3H", "id": "att_01JF9F6G4J" } ] }
+```
+
+Response `200 OK`: `{ "line": { ... } }` with `matchStatus` `MANUAL`.
+
+##### Unmatch Bank Line
+
+```http
+POST /v1/payments/bank-lines/upl_01JF8E5F2G-0003/unmatch
+```
+
+Response `200 OK`: `{ "line": { ... } }` with `matchStatus` `UNMATCHED`.
+
+##### Ignore Bank Line
+
+```http
+POST /v1/payments/bank-lines/upl_01JF8E5F2G-0005/ignore
+```
+```json
+{ "reason": "Unrelated vendor payment" }
+```
+
+Response `200 OK`: `{ "line": { ... } }` with `matchStatus` `IGNORED`.
+
+##### Get Reconciliation Report
+
+```http
+GET /v1/payments/reconciliation/report?from=2026-12-01&to=2026-12-07
+```
+
+Response `200 OK`:
+```json
+{
+  "from": "2026-12-01", "to": "2026-12-07",
+  "credits": { "matched": { "count": 4, "amountPaise": 7441000 }, "unmatched": { "count": 2, "amountPaise": 300000 }, "ignored": { "count": 0, "amountPaise": 0 } },
+  "debits": { "matched": { "count": 1, "amountPaise": 500000 }, "unmatched": { "count": 0, "amountPaise": 0 }, "ignored": { "count": 1, "amountPaise": 90000 } },
+  "shortPaise": 0, "excessPaise": 0
+}
+```
+
+##### Payment Gateway Callback
+
+```http
+POST /v1/payments/callbacks/mock
+X-Mock-Timestamp: 1796464931
+X-Mock-Signature: <hex HMAC-SHA256>
+```
+
+The body is defined by the provider; clients of this API never build it. Response `200 OK` with `data` `{}`.
+
 ## Error codes
 
 Request and response examples for event and hotel endpoints are in [Events Examples](#events-examples) and [Hotels Examples](#hotels-examples).
@@ -3500,6 +4180,42 @@ In addition to the standard `400`/`401`/`403`/`404`/`409`/`500` statuses above, 
 | `RECORD_NOT_FOUND` / `RECORD_ALREADY_CANCELLED` | 404 / 409 | Activity record cancel conflicts |
 | `USER_NOT_FOUND` / `USER_ALREADY_EXISTS` / `INVALID_EVENT_ASSIGNMENT` | 404 / 409 / 400 | Tour user assignment validation |
 
+### Payment codes
+
+Also used: `VALIDATION_ERROR` (400), `FORBIDDEN` (403), `TOUR_NOT_FOUND`, `PARTICIPANT_NOT_FOUND` (404) and the event record errors returned by the eligibility checks.
+
+| Code | HTTP | When returned |
+|---|---:|---|
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | The `Idempotency-Key` header is missing or not a UUID |
+| `PAYMENT_SIGNATURE_INVALID` | 401 | A callback signature or timestamp check failed |
+| `PAYMENT_ORDER_NOT_FOUND` / `PAYMENT_REFUND_NOT_FOUND` / `PAYMENT_EXCEPTION_NOT_FOUND` | 404 | Unknown order (or another rider's), refund or exception |
+| `SETTLEMENT_NOT_FOUND` / `BANK_FORMAT_NOT_FOUND` / `BANK_UPLOAD_NOT_FOUND` / `BANK_LINE_NOT_FOUND` | 404 | Unknown reconciliation record |
+| `PAYMENT_PROVIDER_UNKNOWN` | 404 | A callback names an unknown provider |
+| `PAYMENTS_DISABLED` | 409 | Payments are off for the platform or tour (new online payments and new requests only) |
+| `PAYMENT_NOT_REQUIRED` | 409 | The activity has no payment |
+| `ALREADY_PAID` | 409 | Already paid for this activity and occurrence, or the order is already paid |
+| `ORDER_NOT_PAYABLE` | 409 | The order is expired, cancelled or reversed |
+| `PAYMENT_IN_PROGRESS` | 409 | An offline payment is recorded while an online attempt is pending |
+| `PAYMENT_STATE_CHANGED` | 409 | The record is no longer in the expected state; reload |
+| `REQUEST_NOT_CANCELLABLE` | 409 | The request is not `OPEN` |
+| `TOUR_NOT_OPEN_FOR_REQUESTS` | 409 | The tour is not `OPEN`, `ACTIVE` or `COMPLETED` |
+| `TOUR_NOT_PROVISIONED` | 409 | Payments are enabled for a tour without tables |
+| `BANK_FILE_DUPLICATE` | 409 | The same file was already processed (`details.uploadId`) |
+| `BANK_LINE_ALREADY_MATCHED` | 409 | The line already has a match |
+| `PAYMENT_REQUIRED` | 409 | Rider self-completes a payment activity (event API) |
+| `USE_OFFLINE_PAYMENT` | 409 | Staff record or scan on a payment activity (event API) |
+| `PAYMENT_RECORD_NOT_CANCELLABLE` | 409 | A record created by a payment is cancelled (event API) |
+| `PAYMENT_LOCKED` | 409 | A locked payment activity is changed (event definition API) |
+| `PAYMENTS_NOT_SETTLED` | 409 | A tour with unfinished payments is archived (`details` has the counts) |
+| `PAYLOAD_TOO_LARGE` | 413 | Callback body over 64 KB |
+| `PAYMENT_NOT_ALLOWED_FOR_EFFECT` / `PAYMENT_REQUIRES_SELF_SERVICE` / `PAYMENT_NOT_OVERRIDABLE` | 422 | Event definition and override validation |
+| `REFUND_EXCEEDS_PAID` / `REFUND_MODE_NOT_ALLOWED` | 422 | Refund validation |
+| `MODE_NOT_ALLOWED` | 422 | The mode is not in `allowedModes` |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | The same key was sent with a different body |
+| `PAYMENT_RATE_LIMITED` | 429 | Too many order or attempt creations by one rider |
+| `PAYMENT_GATEWAY_ERROR` | 502 | The provider call failed |
+| `PAYMENT_PROVIDER_NOT_CONFIGURED` | 503 | No adapter or credentials for the mode |
+
 ## HTTP Status Codes
 
 | Code | Usage |
@@ -3529,7 +4245,7 @@ All requests are validated at three levels: API Gateway auth, Lambda RBAC, and h
 ### Common Validation Rules
 
 1. **Authentication**
-   - All API routes are JWT-authorized via Cognito User Pool authorizers.
+   - All API routes are JWT-authorized via Cognito User Pool authorizers, except the payment [gateway callback](#payments), which is verified by the provider's signature.
 
 2. **Authorization (RBAC permissions in Lambda)**
    - `TOUR_MANAGE`: create/archive tours

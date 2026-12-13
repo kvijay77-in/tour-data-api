@@ -1,5 +1,5 @@
 # Development Guide
-_Last updated: 2026-11-11_
+_Last updated: 2026-12-13_
 
 [← Back to README](../README.md)
 
@@ -55,7 +55,7 @@ The Lambda runtime defaults to Python 3.14; the SAM template also allows Python 
 make install-dev
 ```
 
-This installs `requirements-dev.txt` and the common layer requirements: local development tools (pytest, moto, pylint, black, boto3). These are **not** deployed to AWS — they are for local development only. Black and pylint are intentionally **not version-pinned**, so newer formatting or lint findings surface early. `make install-sam` installs or upgrades to the latest SAM CLI, and `make install` runs both.
+This installs `requirements-dev.txt`, `scripts/requirements.txt` and the common and payments layer requirements: local development tools (pytest, moto, pylint, black, boto3). These are **not** deployed to AWS — they are for local development only. Black and pylint are intentionally **not version-pinned**, so newer formatting or lint findings surface early. `make install-sam` installs or upgrades to the latest SAM CLI, and `make install` runs both.
 
 ### 4. Run Preflight Check
 
@@ -164,6 +164,18 @@ make test-coverage
 
 In GitHub Actions, the **CI Checks** (pull requests to `develop` or `main`, and pushes to `develop`) and **CI/CD Pipeline** workflows show the total coverage and a per-file table in the job summary. Coverage is not uploaded to an external service.
 
+### Layer imports
+
+Lambda layers are mounted flat at `/opt/python`, so layer modules are imported by top-level name (`event_engine`, `foundation`, `integration`, `gateway`). `tests/conftest.py` adds `src/layers/common` and `src/layers/payments` to `sys.path`; new tests need no `sys.path` code of their own. Pylint gets the same paths (and `src/functions/payments`) from the `init-hook` in `pyproject.toml`.
+
+### Payments Tests
+
+```bash
+pytest tests/test_payments_*.py -v
+```
+
+`test_payments_layer_packaging.py` needs the layer requirements installed (`make install-dev`).
+
 ### Run Specific Tests
 
 ```bash
@@ -191,7 +203,7 @@ pytest -l      # Show local variables on failure
 
 ### Linting
 
-`make lint` runs pylint over `src` and `scripts` (the `PY_PATHS` variable in the Makefile). All pylint settings live in `pyproject.toml`; do not pass `--disable` flags on the command line. Run it from the repository root, because the `init-hook` paths in `pyproject.toml` are relative.
+`make lint` runs pylint over `src` and `scripts` (the `PY_PATHS` variable in the Makefile), then `sam validate --lint` on `template.yaml` and `stacks/payments/template.yaml`. All pylint settings live in `pyproject.toml`; do not pass `--disable` flags on the command line. Run it from the repository root, because the `init-hook` paths in `pyproject.toml` are relative.
 
 ```bash
 make lint                               # Lint src and scripts
@@ -268,10 +280,10 @@ All validators are in `src/layers/common/validation.py` and raise `ValidationErr
 |---------|-------------|
 | `make help` | Show all available targets |
 | `make install` | Install the latest AWS SAM CLI and development dependencies |
-| `make install-dev` | Install `requirements-dev.txt` and common layer dependencies |
+| `make install-dev` | Install `requirements-dev.txt`, script and layer dependencies |
 | `make install-sam` | Install or upgrade to the latest AWS SAM CLI |
 | `make build` | Build the SAM application |
-| `make validate` | Validate SAM template |
+| `make validate` | Validate the SAM templates (main and payments nested stack) |
 | `make deploy` | Alias of `make deploy-dev` |
 | `make deploy-dev` | Build, deploy to development and seed defaults (terminal deploy role) |
 | `make deploy-test` | Build, deploy to test and seed defaults (terminal deploy role) |

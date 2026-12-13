@@ -219,6 +219,13 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-artifacts-${AWS::AccountId}/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-photos-${AWS::AccountId}/*'
+          # Payments data bucket (bank statements, settlement reports): no delete, retention is by lifecycle.
+          - Sid: PaymentsBucketObjects
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-payments-data-${AWS::AccountId}/*'
           # The management pool may be an existing pool (CognitoUserPoolArn), so pools are not
           # name-scoped here; the per-function policies in template.yaml narrow this to one pool.
           - Sid: CognitoUserManagement
@@ -236,10 +243,16 @@ Resources:
               - cognito-idp:ListGroups
               - cognito-idp:ListUsers
             Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+          # Expo tokens and payment gateway secrets (/<stack>/payments/*).
           - Sid: ExpoTokenParameters
             Effect: Allow
             Action: ssm:GetParameter
             Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${TargetStackName}/*'
+          # Payment credential status (names only). DescribeParameters has no resource-level scoping.
+          - Sid: DescribeParameterNames
+            Effect: Allow
+            Action: ssm:DescribeParameters
+            Resource: '*'
           - Sid: DecryptSecureStringsViaSsm
             Effect: Allow
             Action: kms:Decrypt
@@ -303,6 +316,26 @@ Resources:
               - cloudformation:GetTemplate
               - cloudformation:GetTemplateSummary
             Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${TargetStackName}/*'
+          # Nested stacks of the application (PaymentsStack). Create and update only, no DeleteStack.
+          - Sid: CloudFormationNestedStacks
+            Effect: Allow
+            Action:
+              - cloudformation:CreateStack
+              - cloudformation:UpdateStack
+              - cloudformation:CreateChangeSet
+              - cloudformation:DescribeChangeSet
+              - cloudformation:ExecuteChangeSet
+              - cloudformation:DeleteChangeSet
+              - cloudformation:DescribeStacks
+              - cloudformation:DescribeStackEvents
+              - cloudformation:DescribeStackResource
+              - cloudformation:DescribeStackResources
+              - cloudformation:ListStackResources
+              - cloudformation:GetTemplate
+              - cloudformation:GetTemplateSummary
+              - cloudformation:TagResource
+              - cloudformation:UntagResource
+            Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${TargetStackName}-PaymentsStack-*/*'
           # Required to create a change set for a template using Transform: AWS::Serverless-2016-10-31.
           - Sid: CloudFormationServerlessTransform
             Effect: Allow
@@ -351,9 +384,10 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-artifacts-${AWS::AccountId}'
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-photos-${AWS::AccountId}'
-          # The 10 shared tables, by exact name. Tour-specific tables are never listed here:
+              - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-payments-data-${AWS::AccountId}'
+          # The 12 shared tables, by exact name. Tour-specific tables are never listed here:
           # they are created at runtime by the Lambda roles. No item-level actions, no DeleteTable.
-          # MAINTENANCE: a new shared table in template.yaml must be added to this list.
+          # MAINTENANCE: a new shared table in template.yaml or a nested stack must be added to this list.
           - Sid: SharedTablesControlPlane
             Effect: Allow
             Action:
@@ -381,6 +415,8 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TargetStackName}-MgmtNotification'
               - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TargetStackName}-RiderPushDevice'
               - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TargetStackName}-MgmtPushDevice'
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TargetStackName}-PaymentLookup'
+              - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TargetStackName}-PaymentReconciliation'
           - Sid: NotificationStreamMetadata
             Effect: Allow
             Action: dynamodb:DescribeStream
@@ -436,6 +472,22 @@ Resources:
               - events:UntagResource
               - events:ListTagsForResource
             Resource: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${TargetStackName}-*'
+          # EventBridge Scheduler schedules of the payments stack (status poller, settlement fetch).
+          - Sid: StackSchedules
+            Effect: Allow
+            Action:
+              - scheduler:CreateSchedule
+              - scheduler:UpdateSchedule
+              - scheduler:GetSchedule
+              - scheduler:DeleteSchedule
+            Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/${TargetStackName}-*'
+          # Seeding exception: scripts/seed_payment_secrets.py creates the mock gateway signing secret.
+          - Sid: SeedMockPaymentSecret
+            Effect: Allow
+            Action:
+              - ssm:PutParameter
+              - ssm:AddTagsToResource
+            Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${TargetStackName}/payments/mock/*'
           # Client app configuration parameters (template.yaml ClientConfig*Param): public values only.
           # Limited to the /tour-data-api/<stack>/ path; the Expo token SecureStrings under /<stack>/
           # stay out of reach.
@@ -487,13 +539,17 @@ Resources:
           - Sid: StackLayerPublish
             Effect: Allow
             Action: lambda:PublishLayerVersion
-            Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-common-layer'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-common-layer'
+              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-payments-layer'
           - Sid: StackLayerVersions
             Effect: Allow
             Action:
               - lambda:GetLayerVersion
               - lambda:DeleteLayerVersion
-            Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-common-layer:*'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-common-layer:*'
+              - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${TargetStackName}-payments-layer:*'
           # Event source mappings are addressed by UUID, so they are limited by the target function.
           - Sid: StackEventSourceMappingsCreate
             Effect: Allow
@@ -560,6 +616,15 @@ Resources:
             Condition:
               StringEquals:
                 'iam:PassedToService': lambda.amazonaws.com
+
+          # The scheduler role is created by the payments stack (it must carry the boundary).
+          - Sid: PassSchedulerRole
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${TargetStackName}-PaymentsStack-*'
+            Condition:
+              StringEquals:
+                'iam:PassedToService': scheduler.amazonaws.com
 
           # HTTP API IDs are random, so they cannot be scoped by name; scoped to the region.
           - Sid: HttpApis

@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: 2010-09-09
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  tour-data-api payments. Nested stack of template.yaml (PaymentsStack); not deployed on its own.
+
+Metadata:
+  cfn-lint:
+    config:
+      ignore_checks:
+        - W2001  # Some parameters are used only by resources added in later payment phases
+        - W8001  # MockAllowed is used by the mock simulate functions
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: !Ref PythonRuntime
+    Architectures:
+      - arm64
+    # The boundary belongs to the parent stack (cloudformation/deploy-access.yaml).
+    PermissionsBoundary: !Sub 'arn:aws:iam::${AWS::AccountId}:policy/tour-data-api-${ParentStackName}-lambda-boundary'
+    Environment:
+      Variables:
+        # Shared table names (owned by the parent stack)
+        RIDER_PROFILE_TABLE: !Ref RiderProfileTableName
+        RIDER_TOURS_TABLE: !Ref RiderToursTableName
+        RIDER_COGNITO_USER_TABLE: !Ref RiderCognitoUserTableName
+        TOUR_MASTER_TABLE: !Ref TourMasterTableName
+        APP_CONFIG_TABLE: !Ref AppConfigTableName
+        NOTIFICATION_RULE_TABLE: !Ref NotificationRuleTableName
+        RIDER_NOTIFICATION_TABLE: !Ref RiderNotificationTableName
+        MGMT_NOTIFICATION_TABLE: !Ref MgmtNotificationTableName
+        RIDER_PUSH_DEVICE_TABLE: !Ref RiderPushDeviceTableName
+        MGMT_PUSH_DEVICE_TABLE: !Ref MgmtPushDeviceTableName
+        # The parent stack name, so tour table names match the ones the main stack provisions.
+        STACK_NAME: !Ref ParentStackName
+        SUBSCRIPTION_ID: !Ref SubscriptionId
+        ENVIRONMENT: !Ref Environment
+        PAYMENT_ALLOWED_MODES: !Ref PaymentAllowedModes
+        LOG_LEVEL: INFO
+    Tags:
+      Project: tour-data-api
+      Environment: !Ref Environment
+      Application: TourManagement
+      ManagedBy: SAM
+      SubscriptionId: !Ref SubscriptionId
+      feature: payments
+
+# All values are passed in by the PaymentsStack resource in template.yaml.
+Parameters:
+  ParentStackName:
+    Type: String
+    Description: Name of the main stack (prefix of shared and tour table names)
+  Environment:
+    Type: String
+    AllowedValues: [dev, test, prod]
+  PythonRuntime:
+    Type: String
+  SubscriptionId:
+    Type: String
+    Default: ''
+  PaymentAllowedModes:
+    Type: String
+    AllowedValues: [MOCK, SANDBOX, 'MOCK,SANDBOX', LIVE]
+  CommonLayerArn:
+    Type: String
+  RiderProfileTableName:
+    Type: String
+  RiderToursTableName:
+    Type: String
+  RiderCognitoUserTableName:
+    Type: String
+  TourMasterTableName:
+    Type: String
+  AppConfigTableName:
+    Type: String
+  NotificationRuleTableName:
+    Type: String
+  RiderNotificationTableName:
+    Type: String
+  MgmtNotificationTableName:
+    Type: String
+  RiderPushDeviceTableName:
+    Type: String
+  MgmtPushDeviceTableName:
+    Type: String
+  RiderUserPoolId:
+    Type: String
+  RiderUserPoolClientId:
+    Type: String
+  MgmtUserPoolId:
+    Type: String
+  MgmtUserPoolClientId:
+    Type: String
+  ManagementWebAllowedOrigins:
+    Type: String
+    Default: ''
+
+Conditions:
+  MockAllowed: !Or
+    - !Equals [!Ref PaymentAllowedModes, MOCK]
+    - !Equals [!Ref PaymentAllowedModes, 'MOCK,SANDBOX']
+
+Resources:
+  # Unpacks flat into /opt/python: `foundation`, `integration` and `gateway` are top-level packages.
+  PaymentsLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub '${ParentStackName}-payments-layer'
+      Description: Payment foundation, integration and gateway modules
+      ContentUri: ../../src/layers/payments/
+      CompatibleRuntimes:
+        - python3.11
+        - python3.12
+        - python3.13
+        - python3.14
+      RetentionPolicy: Delete
+    Metadata:
+      BuildMethod: python3.14
+
+Outputs:
+  PaymentsLayerArn:
+    Description: Payments layer version, attached to ArchiveTourFunction by the main stack
+    Value: !Ref PaymentsLayer

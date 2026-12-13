@@ -1,5 +1,5 @@
 # Client app configuration handover
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-13_
 
 ## Purpose
 
@@ -13,16 +13,18 @@ The values are public client configuration. They are bundled into the app binari
 flowchart LR
     subgraph DEV[Non-prod AWS account]
       DS[dev stack] --> DP["SSM /tour-data-api/dev/(mgmt, rider)/*"]
+      DN[dev PaymentsStack] -->|payments-api-endpoint| DP
     end
     subgraph PROD[Prod AWS account]
       PS[prod stack] --> PP["SSM /tour-data-api/prod/(mgmt, rider)/*"]
+      PN[prod PaymentsStack] -->|payments-api-endpoint| PP
     end
     DP -->|read-only role, develop + main| APP[App repo GitHub Actions]
     PP -->|read-only role, main only| APP
     APP -->|EXPO_TOKEN| EAS[EAS environments]
 ```
 
-- `template.yaml` creates the parameters (`ClientConfig*Param` resources), so they are created, updated and deleted with the stack and always match it.
+- `template.yaml` creates the parameters (`ClientConfig*Param` resources), so they are created, updated and deleted with the stack and always match it. The payments parameters are created the same way by the nested stack, `stacks/payments/template.yaml`.
 - The app repository owns the mapping from parameters to its `EXPO_PUBLIC_*` variables and EAS environments, including the Production app's reviewer routing to dev. The backend does not know Expo variable names.
 
 ## Parameter contract
@@ -35,6 +37,9 @@ Path: `/tour-data-api/<env>/<app>/<name>`, where `<env>` is the stack name (`dev
 | `api-endpoint` | Management HTTP API base URL (`ApiEndpoint` output) | Rider HTTP API base URL (`RiderApiEndpoint` output) |
 | `cognito-user-pool-id` | Management pool ID (auto-created, or taken from `CognitoUserPoolArn`) | Rider pool ID |
 | `cognito-app-client-id` | Management app client ID (auto-created, or `CognitoAppClientId`) | Rider app client ID |
+| `payments-api-endpoint` | Payments management API base URL | Payments rider API base URL |
+
+`payments-api-endpoint` is the base URL for the [payment endpoints](api-reference.md#payments); the Cognito values are the same as for the other APIs. It is published from payments backend phase B2 and is absent until then, so apps must treat a missing value as payments off.
 
 Contract rules:
 

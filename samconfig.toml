@@ -13,7 +13,7 @@ parallel = true
 lint = true
 
 [default.deploy.parameters]
-capabilities = "CAPABILITY_IAM"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = true
 # The artifacts bucket is created by cloudformation/deploy-access.yaml and passed on the command line:
 #   sam deploy --s3-bucket tour-data-api-sam-<stack>-<account-id>   (resolve_s3 cannot be combined with it)
@@ -22,7 +22,7 @@ fail_on_empty_changeset = false
 # Cognito User Pool is auto-created by default. No need to provide CognitoUserPoolArn/CognitoAppClientId
 # unless you want to use an existing User Pool.
 # parameter_overrides = "Environment=dev"
-parameter_overrides = "Environment=dev ManagementWebAllowedOrigins=\"https://d2jabz8s44foya.cloudfront.net,http://localhost:8081\""
+parameter_overrides = "Environment=dev ManagementWebAllowedOrigins=\"https://d2jabz8s44foya.cloudfront.net,http://localhost:8081\" PaymentAllowedModes=\"MOCK,SANDBOX\""
 
 [default.package.parameters]
 resolve_s3 = true
@@ -43,12 +43,12 @@ stack_name = "test"
 region = "ap-south-1"
 
 [test.deploy.parameters]
-capabilities = "CAPABILITY_IAM"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = true
 fail_on_empty_changeset = false
 # Cognito User Pool is auto-created by default.
 # parameter_overrides = "Environment=test"
-parameter_overrides = "Environment=test"
+parameter_overrides = "Environment=test PaymentAllowedModes=\"MOCK,SANDBOX\""
 
 # Production environment configuration
 [prod]
@@ -57,9 +57,9 @@ stack_name = "prod"
 region = "ap-south-1"
 
 [prod.deploy.parameters]
-capabilities = "CAPABILITY_IAM"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = true
 fail_on_empty_changeset = false
 # Cognito User Pool is auto-created by default.
 # parameter_overrides = "Environment=prod"
-parameter_overrides = "Environment=prod"
+parameter_overrides = "Environment=prod PaymentAllowedModes=LIVE"

@@ -1,5 +1,5 @@
 # AWS Deploy Access Setup
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-13_
 
 [← Back to README](../README.md)
 
@@ -174,6 +174,8 @@ aws cloudformation describe-stacks \
   --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table
 ```
 
+**Existing environments: update these stacks before deploying payments.** Re-run the commands above for dev and test (non-prod account) and prod (prod account). The update adds what the nested `PaymentsStack` needs: its stack operations, the payments layer, bucket and shared tables, Scheduler schedules and their role, the mock secret seed and the matching boundary permissions.
+
 ## Step 4: GitHub secrets
 
 In GitHub → **Settings → Secrets and variables → Actions → New repository secret**, add:
@@ -313,18 +315,18 @@ All permissions are limited to the target stack's resource names (`<env>-*`), th
 
 | Service | Allowed | Deliberately not allowed |
 |---|---|---|
-| CloudFormation | Change sets (create, describe, execute, delete), describe stacks, events and resources, get template, validate; the `Serverless-2016-10-31` transform | `DeleteStack`, stacks other than `<env>` |
-| S3 | SAM artifacts bucket: put/get object, list. Application buckets (`<env>-artifacts-*`, `<env>-photos-*`): create and configure (encryption, public access block, versioning, CORS, lifecycle, notifications, policy, tags) | Reading or writing application objects, `DeleteBucket` |
-| DynamoDB | The 10 shared tables **by exact name**: create/update/describe, backups, TTL, tags. `GetItem`/`PutItem` on `<env>-AppConfig` and `<env>-NotificationRule` only, for seeding | All other item-level actions, `DeleteTable`, tour-specific tables (`<env>-TourRider-*` and so on, which only the Lambda roles create at runtime) |
-| Lambda | Functions `<env>-*`, layer `<env>-common-layer`, event source mappings for `<env>-*` functions | Functions of other stacks |
-| IAM | Create/modify roles named `<env>-*` **only with this stack's permissions boundary**; attach only `AWSLambdaBasicExecutionRole`; pass roles to `lambda.amazonaws.com` only | Roles without the boundary, removing the boundary (explicit deny), changing `tour-data-api-*` roles and policies including the deploy roles themselves and the boundary (explicit deny), users, access keys, OIDC providers (explicit deny), editing a role's trust policy |
+| CloudFormation | Change sets (create, describe, execute, delete), describe stacks, events and resources, get template, validate; the `Serverless-2016-10-31` transform; create, update and tag the nested `<env>-PaymentsStack-*` stack | `DeleteStack`, stacks other than `<env>` and its payments nested stack |
+| S3 | SAM artifacts bucket: put/get object, list. Application buckets (`<env>-artifacts-*`, `<env>-photos-*`, `<env>-payments-data-*`): create and configure (encryption, public access block, versioning, CORS, lifecycle, notifications, policy, tags) | Reading or writing application objects, `DeleteBucket` |
+| DynamoDB | The 12 shared tables **by exact name**: create/update/describe, backups, TTL, tags. `GetItem`/`PutItem` on `<env>-AppConfig` and `<env>-NotificationRule` only, for seeding | All other item-level actions, `DeleteTable`, tour-specific tables (`<env>-TourRider-*` and so on, which only the Lambda roles create at runtime) |
+| Lambda | Functions `<env>-*`, layers `<env>-common-layer` and `<env>-payments-layer`, event source mappings for `<env>-*` functions | Functions of other stacks |
+| IAM | Create/modify roles named `<env>-*` **only with this stack's permissions boundary**; attach only `AWSLambdaBasicExecutionRole`; pass roles to `lambda.amazonaws.com` only, plus `<env>-PaymentsStack-*` roles to `scheduler.amazonaws.com` | Roles without the boundary, removing the boundary (explicit deny), changing `tour-data-api-*` roles and policies including the deploy roles themselves and the boundary (explicit deny), users, access keys, OIDC providers (explicit deny), editing a role's trust policy |
 | API Gateway | HTTP APIs, stages, authorizers, routes, tags in the region (API IDs are random, so they cannot be scoped by name) | |
 | Cognito | Create user pools tagged `Project=tour-data-api`/`Environment=<env>`; modify pools carrying those tags (pool, client, group, MFA, tags) | `Admin*`, `ListUsers` (user data), `DeleteUserPool`, `DeleteGroup`, `DeleteUserPoolClient` |
-| SQS / CloudWatch / EventBridge | `<env>-push-sender-dlq` queue; alarms `<env>-*`; rules `<env>-*` | |
-| SSM | Create, update, tag and delete parameters under `/tour-data-api/<env>/` (client app configuration, public values) | Everything else, including the Expo token parameters under `/<env>/` |
+| SQS / CloudWatch / EventBridge | `<env>-push-sender-dlq` queue; alarms `<env>-*`; rules `<env>-*`; Scheduler schedules `<env>-*` in the default group | |
+| SSM | Create, update, tag and delete parameters under `/tour-data-api/<env>/` (client app configuration, public values); create and tag parameters under `/<env>/payments/mock/` (mock signing secret) | Everything else, including reading any SecureString and writing the Expo token or real gateway secrets |
 | KMS, CloudWatch Logs | – | Everything |
 
-The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets, Cognito user administration, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
+The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets and get/put on the payments data bucket, `ssm:DescribeParameters` (names only; IAM cannot scope it), Cognito user administration, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
 
 > A custom `ExpoTokenParamRider` / `ExpoTokenParamMgmt` outside `/<env>/` is blocked by the boundary. Keep Expo token parameters under `/<env>/`, or extend the boundary.
 
@@ -336,6 +338,7 @@ The policies list resources and actions explicitly. Update the matching `deploy-
 
 | Change in `template.yaml` | Update in `deploy-access.yaml` |
 |---|---|
+| New resource in a **nested stack** (`stacks/`) | The same rows as for `template.yaml`. A new nested stack also needs its `<env>-<LogicalId>-*` ARN in `CloudFormationNestedStacks`. |
 | New **shared DynamoDB table** | Add it to `SharedTablesControlPlane` (`DeployPolicyCore`). If it has a stream, add the stream ARN to `NotificationStreamMetadata`. |
 | New **action or resource type** in a Lambda function policy (for example a new Cognito or S3 action) | Add it to `LambdaPermissionsBoundary`; otherwise the function is denied at runtime. |
 | New **AWS resource type** (for example an SNS topic or a Step Functions state machine) | Add its create/update/describe/tag permissions, scoped to `<env>-*`, to the deploy policies. Check the CloudFormation handler permissions: `aws cloudformation describe-type --type RESOURCE --type-name AWS::<Service>::<Type> --query Schema` and read `handlers.*.permissions`. |

@@ -1,5 +1,5 @@
 # Test suite
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-13_
 
 The backend test suite uses pytest and moto to exercise Lambda handlers and shared modules with mocked AWS services. Tests do not require deployed AWS resources or AWS credentials.
 
@@ -79,6 +79,8 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_tour_provisioning.py` | Runtime tour table provisioning |
 | `test_self_service_policy.py` | Ride self-service precedence and the event gate model (including staff-only effects) |
 | `test_self_service_routes.py` | SAM route and API assignment checks |
+| `test_payments_layer_packaging.py` | No dependency or Lambda runtime package collides with `foundation`, `integration` or `gateway`; the common layer does not import them |
+| `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules |
 
 Shared fixtures are in `conftest.py`; reusable test data is in `fixtures/mock_data.py`. AWS interactions in tests use moto's `mock_aws` context.
 

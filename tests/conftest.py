@@ -10,10 +10,16 @@ Fixtures defined here are automatically available in all test modules.
 # shadow the fixture functions defined in this module.
 
 import os
+import sys
+from pathlib import Path
 
 import pytest
 import boto3
 from moto import mock_aws
+
+# Layer modules are top-level imports at runtime (/opt/python); make them importable in tests.
+for _layer in ('common', 'payments'):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'layers' / _layer))
 
 
 def pytest_configure(config):  # pylint: disable=unused-argument

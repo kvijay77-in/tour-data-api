@@ -1,5 +1,5 @@
 # Architecture
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-13_
 
 ## Purpose and ownership
 
@@ -24,6 +24,10 @@ flowchart LR
     EB --> P[Asynchronous processors]
     D -->|DynamoDB Streams| N[Notification push sender]
     N --> EX[Expo Push Service]
+    subgraph PS[PaymentsStack, nested]
+        PL[PaymentsLayer]
+    end
+    PL -.->|layer| L
 ```
 
 The API Gateway JWT authorizers validate tokens from the corresponding Cognito pool. Lambda handlers enforce application permissions from `src/layers/common/rbac.py`; the authoritative group-to-permission mapping is in [RBAC](rbac.md). Lambda execution roles grant access to only the AWS resources required by each handler.
@@ -38,9 +42,33 @@ S3 presigned URLs are used for private file uploads and downloads. S3 object-cre
 
 The backend uses shared tables for platform-wide records and provisions a separate group of operational tables for each tour. See [Data model](data-model.md) for the table inventory and [API reference](api-reference.md) for the HTTP contracts.
 
+## Payments stack
+
+The main stack is close to CloudFormation's limit of 500 resources, so payments is a **nested stack**: the `PaymentsStack` resource in `template.yaml` deploys [`stacks/payments/template.yaml`](../../stacks/payments/template.yaml), which has its own resource budget. Later features of this size follow the same pattern.
+
+```mermaid
+flowchart LR
+    subgraph MAIN[Main stack]
+        CL[CommonLayer]
+        SHARED[(Shared tables, Cognito pools)]
+        ARCH[ArchiveTourFunction]
+    end
+    subgraph PAY[PaymentsStack]
+        PL[PaymentsLayer: foundation, integration, gateway]
+    end
+    MAIN -->|parameters: stack name, CommonLayer,<br/>table names, pool IDs, allowed modes| PAY
+    PL -->|output PaymentsLayerArn| ARCH
+```
+
+- **One-way dependency:** the main stack passes values into the nested stack and reads only its outputs. Payment code imports the common layer; the common layer never imports payment code.
+- **Naming:** payment functions get `STACK_NAME` = the main stack name, so tour table names and IAM patterns are the same in both stacks.
+- **Modes:** the `PaymentAllowedModes` parameter fixes the gateway modes per environment. CloudFormation rules allow only `LIVE` in prod and reject `LIVE` elsewhere.
+- **Design:** see [Payments design](payments.md).
+- **Current state:** the nested stack contains the payments layer only. Its own HTTP APIs (rider, management and the public gateway callback), schedules and tables are added by later payment phases.
+
 ## Implementation
 
-- `template.yaml` is the primary AWS SAM/CloudFormation definition.
+- `template.yaml` is the primary AWS SAM/CloudFormation definition; `stacks/` holds its nested stacks.
 - `src/functions/` contains Lambda handlers organized by domain.
 - `src/layers/common/` contains shared Python modules, including `checkin_service`, `event_engine`, `event_registration`, `event_self_service`, `handler_utils`, `notification_service`, `ownership`, `profile_schema`, `rbac`, `rider_identity`, `self_checkin_rules`, `self_service_policy`, and `tour_provisioning`.
 - API Gateway handlers use the `api_handler` decorator from `handler_utils` as their outermost error boundary. Handlers catch only the exceptions they can map to a specific response (for example `ValidationError` to 400); any other exception is logged with its type and traceback and returned as the standard `INTERNAL_ERROR` (500) envelope. A handler that must act on every failure (for example, writing a failure audit record) does so in its own `except Exception` block and then re-raises.
@@ -58,3 +86,4 @@ The backend uses shared tables for platform-wide records and provisions a separa
 - [Rider profile schema](rider-profile-schema.md)
 - [Dashboard API](dashboard-api.md)
 - [Client app configuration](client-configuration.md)
+- [Payments](payments.md)

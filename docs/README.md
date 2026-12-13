@@ -36,6 +36,7 @@ Requirements are maintained only in `docs/requirements/`. Their implementation c
 | [Tour registration](design/tour-registration.md) | Applicant lifecycle, activity effects, ID sequences, and transactional writes |
 | [Dashboard API](design/dashboard-api.md) | Dashboard endpoint responsibilities and refresh design |
 | [Client app configuration](design/client-configuration.md) | SSM parameters that hand API and Cognito values to the app build pipelines |
+| [Payments](design/payments.md) | Payment modules, switch and modes, data model, state machines and open points |
 
 Frontend screen designs are maintained in the management and rider app repositories. The platform glossary is maintained in the [platform repository](https://github.com/kvijay77-in/cycling-tour-platform/blob/main/docs/glossary.md).
 

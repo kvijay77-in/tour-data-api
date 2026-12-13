@@ -1,0 +1,3 @@
+# Third-party dependencies of the payments layer (none yet).
+# A dependency must not provide a top-level `foundation`, `integration` or `gateway` package
+# (checked by tests/test_payments_layer_packaging.py).
