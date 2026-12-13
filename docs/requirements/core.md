@@ -1,5 +1,5 @@
 # Core requirements
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 This document is the source of truth for the backend's core tour, ride, check-in, and platform requirements. Topic-specific requirements are maintained in the sibling files in this folder.
 
@@ -20,6 +20,7 @@ This document is the source of truth for the backend's core tour, ride, check-in
 - A cancelled tour accepts no registration activity, new rides or rider self check-ins.
 - Rides may be created while the tour is `PLANNING`, `OPEN` or `ACTIVE`.
 - `ACTIVE`, `COMPLETED` and `CANCELLED` tours can be archived. Archiving a cancelled tour appends `CANCELLED TOUR` to its description.
+- Archiving is blocked while any payment order or refund of the tour is not final (`409 PAYMENTS_NOT_SETTLED`); see [Payments requirements](payments.md).
 - Archiving must stop if the export of a tour table fails, without deleting that table or the ones not yet processed. Running archive again after the issue is fixed continues with the remaining tables.
 - A tour must be provisioned before tour-specific operations are available. Repair provisioning must be safe for already-provisioned tours and must not change their existing `provisionedAt` timestamp.
 - A ride belongs to one tour and has a date, schedule, distance, status, and ordered stages.

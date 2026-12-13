@@ -1,5 +1,5 @@
 # Documentation index
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-13_
 
 This index links to the current backend requirements, designs, and operating guides.
 
@@ -15,6 +15,8 @@ This index links to the current backend requirements, designs, and operating gui
 | [Notifications](requirements/notifications.md) | Inbox, announcements, reminders, and push |
 | [Tour artifacts](requirements/artifacts.md) | Configurable tour- and ride-level files |
 | [Dashboard API](requirements/dashboard.md) | Initial dashboard load, progress refresh, and rider details |
+| [Payments](requirements/payments.md) | UPI activity payments, offline payments, requests, refunds, and reconciliation |
+| [Email channel](requirements/email.md) | Optional email delivery for notification rules (SES) |
 
 Requirements are maintained only in `docs/requirements/`. Their implementation contracts are linked from the relevant design documents.
 

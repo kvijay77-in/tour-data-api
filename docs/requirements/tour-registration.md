@@ -1,5 +1,5 @@
 # Tour registration requirements
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 This document is the source of truth for backend requirements for the tour registration workflow: how a rider applies for a tour and becomes a registered tour rider. The workflow is built on the generic [Event Engine](events.md).
 
@@ -13,14 +13,16 @@ A rider using the Rider App can find a tour that is open for registration and ap
 |---|---|---|
 | Pre-registration | Rider (self-service) or staff | Status `PRE_REGISTERED`; a **pre-registration ID** is issued. It identifies the applicant for the rest of the workflow. |
 | Confirm participation | Staff | `CONFIRMED`, `WAIT_LISTED` or `NOT_ACCEPTED`. A wait-listed or not-accepted rider can later be moved to `CONFIRMED` (the special case). |
-| Tour fee payment | Staff (manual) | `CONFIRMED` → `TOUR_FEE_PAID` once payment is confirmed outside the platform. |
-| Add-on selection | Rider or staff | Optional opt-ins are captured; the status does not change. The rider is told how to pay. |
+| Tour fee payment | Rider (pays in the app) or staff (records an offline payment) | `CONFIRMED` → `TOUR_FEE_PAID` when the payment succeeds. |
+| Add-ons | Rider (pays in the app) or staff (records an offline payment) | Each priced add-on is its own optional activity that the rider pays for or opts out of; the status does not change. |
 | Roommate selection | Rider or staff | A `TOUR_FEE_PAID` rider names another fee-paid rider by pre-registration ID. It is a preference; it need not be mutual. |
 | Rider ID allocation | Staff | A Rider ID is issued, the tour rider record is created and the status becomes `REGISTERED`. |
 | Withdrawal | Rider or staff | `WITHDRAWN` from any status before `REGISTERED`. Terminal for this tour. |
 
 - The workflow runs over a long period. Each activity has its own date window inside the workflow's dates.
-- Payment capture, amounts and reconciliation belong to a future Payment feature and are out of scope.
+- Payments for the tour fee and add-ons follow the [Payments requirements](payments.md). A tour fee activity sets `TOUR_FEE_PAID` on success through its configured status; the transition table is still enforced.
+- When payments are off for the tour, riders see the amount with "Pay at the organizer's desk", and staff complete the activity by recording an offline payment.
+- Withdrawal does not refund payments; an ADMINISTRATOR refunds separately when needed.
 - There is no tour capacity limit and no automatic promotion from the wait-list; organizers promote riders manually.
 - Organizers make the final room allocation in the existing hotel allocation feature.
 
@@ -52,7 +54,8 @@ A rider using the Rider App can find a tour that is open for registration and ap
 - The rider is told when they pre-register, when their status changes and when a Rider ID is allocated.
 - Administrators and super users are told when a new applicant is waiting for review.
 - Staff can remind eligible applicants that an activity is open, or remind those who have not yet completed it.
-- An activity may send a configured notification when it is recorded (for example payment instructions after an add-on opt-in).
+- An activity may send a configured notification when it is recorded.
+- Payment notifications (success, failure, requests, refunds) follow the [Payments requirements](payments.md#notifications).
 
 ## Event Engine changes required by this workflow
 

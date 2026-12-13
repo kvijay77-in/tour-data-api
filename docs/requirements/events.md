@@ -1,5 +1,5 @@
 # Events and hotel logistics requirements
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-13_
 
 This document is the source of truth for backend requirements for non-ride event activities, baggage handling, and hotel allocations.
 
@@ -20,6 +20,16 @@ This document is the source of truth for backend requirements for non-ride event
 - Activities may declare an `effect` (default `NONE`). `CAPTURE_INPUT` with `inputFields` is allowed in both scopes; `CREATE_PARTICIPANT`, `SET_STATUS`, `WITHDRAW_PARTICIPANT` and `ALLOCATE_RIDER_ID` only on `APPLICANT` events. `SET_STATUS` and `ALLOCATE_RIDER_ID` are always staff-only. A record with an effect is written atomically with the participant change, and records that changed a participant cannot be cancelled.
 - With registration enabled, riders register for a PLANNED occurrence and staff/rider recording is blocked for unregistered riders. With registration disabled, on-tour riders except `EXITED`/`WITHDRAWN` count as registered.
 - Rider registration and self-record APIs derive identity from the signed-in Rider API caller. Self-records omit QR/type-code data and reuse shared sequence, prerequisite, opt-out, variant, duplicate, and cancel rules.
+
+## Payment activities
+
+See [Payments requirements](payments.md) for the full rules.
+
+- An activity on a `TOUR_RIDER` or `APPLICANT` event may require a payment: a fixed amount, a description and, on applicant events, an optional status to set on success. Payment is allowed on activities with no effect or with `CAPTURE_INPUT` (no per-option prices); each priced add-on is its own activity.
+- A payment-enabled activity is self-service; an explicit `false` on the event, occurrence or occurrence override still pauses it. The amount and the enablement are locked once the first payment order exists, and occurrence overrides cannot change them.
+- A successful payment writes the completion record with method `PAYMENT`, and on applicant events the status change, in one transaction. Existing sequence and prerequisite rules then enable the next activities. A success after the activity window closed is accepted and flagged.
+- Riders cannot self-complete a payment activity (`409 PAYMENT_REQUIRED`); opt-out stays available when allowed. Staff cannot use the normal record action on it (`409 USE_OFFLINE_PAYMENT`); they record an offline payment, which is always allowed. Records created by a payment cannot be cancelled (`409 PAYMENT_RECORD_NOT_CANCELLABLE`).
+- Event dashboards and rider progress show the `PAYMENT` method; summary counts are unchanged.
 
 ## Baggage custody
 

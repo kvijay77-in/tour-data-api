@@ -112,6 +112,7 @@ Some specific or explicit instructions that must be followed. Same will be updat
   - `ProvisionTourFunction`
   - `ArchiveTourFunction`
 - All new API must explicitly define access permissions and follow the principle of least privilege.
+- Payment Gateway needs a public API endpoint to handle payment requests without signed in user authentication. It must use Gateway's signature.
 
 ## Miscellaneous
 - Activate Python virtual environment for development and testing to manage dependencies effectively.
