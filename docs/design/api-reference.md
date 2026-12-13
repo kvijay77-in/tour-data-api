@@ -452,7 +452,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 
 #### Payments
 
-> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint, whose callback outcomes work once the callback API exists (phase B7); (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments). All other payment endpoints and the tour archive check follow in phases B6–B13 of the payments backend plan. Design: [Payments](payments.md).
+> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint, whose callback outcomes work once the callback API exists (phase B7); (phase B6) the rider order, attempt and own-payment endpoints (payments cannot complete until the callback API of phase B7); (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments). All other payment endpoints and the tour archive check follow in phases B7–B13 of the payments backend plan. Design: [Payments](payments.md).
 
 ##### Base URLs
 
@@ -470,7 +470,7 @@ Where a path exists on both APIs, the base URL decides the caller type and the r
 
 - **Envelope:** the standard [success and error envelopes](#response-format). The two CSV responses return `text/csv` without an envelope; their errors use the error envelope.
 - **Money:** integers in paise; currency is `INR`. **Times:** ISO 8601 UTC with `Z`. **Dates:** `YYYY-MM-DD`.
-- **`Idempotency-Key`:** a UUID header, required on `POST` for orders, attempts, offline payments, requests and refunds (`400 IDEMPOTENCY_KEY_REQUIRED`). Create it once per user action and reuse it on network retries. A repeat within 24 hours returns the first result; the same key with a different body is `422 IDEMPOTENCY_KEY_REUSED`. Other endpoints ignore it.
+- **`Idempotency-Key`:** a UUID header, required on `POST` for orders, attempts, offline payments, requests and refunds (`400 IDEMPOTENCY_KEY_REQUIRED`). Create it once per user action and reuse it on network retries. A repeat within 24 hours returns the first successful result; the same key with a different path or body is `422 IDEMPOTENCY_KEY_REUSED`. A failed request is not stored, so it can be retried with the same key. A repeat while the first request is still running is `409 PAYMENT_STATE_CHANGED`. Keys belong to their caller. Other endpoints ignore it.
 - **Paging:** `limit` (1-100, default 50) and an opaque `nextToken`; the response's `nextToken` is `null` on the last page.
 - **CORS:** `PaymentsRiderApi` follows `RiderApi`; `PaymentsMgmtApi` follows [management web CORS](#management-web-browser-cors) and also allows `Idempotency-Key`; the callback API has no CORS.
 - **IDs:** `ord_…`, `att_…`, `rfd_…`, `exc_…`, `upl_…`, `stl_…` are opaque strings, as is `lineId`. `eventId`/`occurrenceId` containing `#` must be URL-encoded in paths.
@@ -532,8 +532,8 @@ Rider endpoints (`PaymentsRiderApi`, `PAYMENT_SELF`):
 
 | Endpoint | Path Params | Query Params | Body Attributes | Validation / Business Rules |
 |---|---|---|---|---|
-| `POST /v1/tours/{tourId}/payments/orders` | `tourId` | None | Required: `eventId, occurrenceId, activityId` | `Idempotency-Key`. Payments must be available (`409 PAYMENTS_DISABLED`) and the activity must require payment (`409 PAYMENT_NOT_REQUIRED`). All self-record checks run first and return their usual [event errors](#error-codes) unchanged. The amount comes from the activity; no amount is accepted. One order per participant per activity per occurrence: `409 ALREADY_PAID`; a still-pending attempt is returned with `200`. Returns `201 { order, session }`. Rate limited (`429 PAYMENT_RATE_LIMITED`) |
-| `POST /v1/tours/{tourId}/payments/orders/{orderId}/attempts` | `tourId, orderId` | None | None | `Idempotency-Key`. Own order. Same switch, rate limit and, for activity orders, self-record checks. `409 ALREADY_PAID`; `409 ORDER_NOT_PAYABLE` for `EXPIRED`, `CANCELLED` or `REVERSED`. A still-pending attempt is returned with `200`; otherwise `201 { order, session }` |
+| `POST /v1/tours/{tourId}/payments/orders` | `tourId` | None | Required: `eventId, occurrenceId, activityId` | `Idempotency-Key`. Payments must be available (`409 PAYMENTS_DISABLED`) and the activity must require payment (`409 PAYMENT_NOT_REQUIRED`). All self-record checks run first and return their usual [event errors](#error-codes) unchanged. The amount comes from the activity; no amount is accepted. One order per participant per activity per occurrence: `409 ALREADY_PAID`; `409 ORDER_NOT_PAYABLE` for an `EXPIRED`, `CANCELLED` or `REVERSED` order; a still-pending attempt is returned with `200`. Returns `201 { order, session }`. `occurrenceId` must belong to `eventId` (`404 OCCURRENCE_NOT_FOUND`); unknown body fields are `400 VALIDATION_ERROR`. `403 RIDER_NOT_IN_TOUR` when the login has no rider profile. `409 PAYMENT_STATE_CHANGED` when the provider already reports the pending attempt as paid (poll the order), or another request is working on the order. `502 PAYMENT_GATEWAY_ERROR`, `503 PAYMENT_PROVIDER_NOT_CONFIGURED`. Rate limited (`429 PAYMENT_RATE_LIMITED`, `details.retryAfterSeconds`) |
+| `POST /v1/tours/{tourId}/payments/orders/{orderId}/attempts` | `tourId, orderId` | None | None | `Idempotency-Key`. Own order. Same switch, rate limit and, for activity orders, self-record checks. `409 ALREADY_PAID`; `409 ORDER_NOT_PAYABLE` for `EXPIRED`, `CANCELLED` or `REVERSED`. A request past its `expiresAt` is `409 ORDER_NOT_PAYABLE`. A still-pending attempt is returned with `200`; otherwise `201 { order, session }`. The `409 PAYMENT_STATE_CHANGED`, `502` and `503` cases are those of order creation |
 | `GET /v1/tours/{tourId}/payments/orders/{orderId}` | `tourId, orderId` | None | None | Own order only. Returns `{ order }`. Poll this after the UPI app returns |
 | `GET /v1/tours/{tourId}/payments/me` | `tourId` | None | None | Returns `{ orders }`: the caller's activity and request orders under their pre-registration ID and Rider ID, newest first |
 | `GET /v1/payments/me` | None | `limit`, `nextToken` | None | Returns `{ orders, nextToken }` across tours; each order adds `tourName` |
@@ -4223,7 +4223,7 @@ Also used: `VALIDATION_ERROR` (400), `FORBIDDEN` (403), `TOUR_NOT_FOUND`, `PARTI
 | `ALREADY_PAID` | 409 | Already paid for this activity and occurrence, or the order is already paid |
 | `ORDER_NOT_PAYABLE` | 409 | The order is expired, cancelled or reversed |
 | `PAYMENT_IN_PROGRESS` | 409 | An offline payment is recorded while an online attempt is pending |
-| `PAYMENT_STATE_CHANGED` | 409 | The record is no longer in the expected state; reload |
+| `PAYMENT_STATE_CHANGED` | 409 | The record is no longer in the expected state, or a payment went through and is still being confirmed; reload |
 | `REQUEST_NOT_CANCELLABLE` | 409 | The request is not `OPEN` |
 | `TOUR_NOT_OPEN_FOR_REQUESTS` | 409 | The tour is not `OPEN`, `ACTIVE` or `COMPLETED` |
 | `TOUR_NOT_PROVISIONED` | 409 | Payments are enabled for a tour without tables |

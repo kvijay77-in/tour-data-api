@@ -135,6 +135,15 @@ def test_routes_are_on_the_payment_apis():
         ("PaymentsMgmtApi", "GET", "/v1/payments/merchant"),
         ("PaymentsMgmtApi", "PUT", "/v1/payments/merchant"),
         ("PaymentsMgmtApi", "PUT", "/v1/tours/{tourId}/payments/enabled"),
+        ("PaymentsRiderApi", "POST", "/v1/tours/{tourId}/payments/orders"),
+        (
+            "PaymentsRiderApi",
+            "POST",
+            "/v1/tours/{tourId}/payments/orders/{orderId}/attempts",
+        ),
+        ("PaymentsRiderApi", "GET", "/v1/tours/{tourId}/payments/orders/{orderId}"),
+        ("PaymentsRiderApi", "GET", "/v1/tours/{tourId}/payments/me"),
+        ("PaymentsRiderApi", "GET", "/v1/payments/me"),
         ("PaymentsRiderApi", "POST", "/v1/payments/mock/simulate"),
         ("PaymentsMgmtApi", "POST", "/v1/payments/mock/simulate"),
     }

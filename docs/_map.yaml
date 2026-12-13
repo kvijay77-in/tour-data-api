@@ -270,6 +270,8 @@ entries:
         heading: "Integration interface"
       - file: docs/design/payments.md
         heading: "Mock gateway"
+      - file: docs/design/payments.md
+        heading: "Orders and attempts"
       - file: docs/design/api-reference.md
         heading: "Payments"
       - file: docs/design/api-reference.md

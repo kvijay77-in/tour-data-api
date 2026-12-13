@@ -5,7 +5,7 @@ _Last updated: 2026-12-13_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway) and the [Event Engine changes](events.md#payment-activities). There are no order APIs or callback API yet, so nothing takes a payment. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities) and the rider [orders and attempts](#orders-and-attempts). There is no callback API or status poller yet, so no payment can complete. Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -279,6 +279,58 @@ stateDiagram-v2
 
 A refund belongs to one successful attempt; `refundedPaise` changes only on `SUCCESS`. A refund never changes the activity record or the applicant status. A reversal or dispute is `OPEN`, `WON`, `LOST` or `REVERSED`; a lost or reversed one moves a paid order to `REVERSED`.
 
+## Orders and attempts
+
+Rider endpoints on `PaymentsRiderApi`, all `PAYMENT_SELF` and limited to the caller's own orders. The caller's profile and participant IDs come from the login, never from the request.
+
+| Handler (`src/functions/payments/`) | Route |
+|---|---|
+| `create_payment_order` | `POST /v1/tours/{tourId}/payments/orders` |
+| `create_payment_attempt` | `POST /v1/tours/{tourId}/payments/orders/{orderId}/attempts` |
+| `get_my_payment_order` | `GET /v1/tours/{tourId}/payments/orders/{orderId}` |
+| `list_my_tour_payments` | `GET /v1/tours/{tourId}/payments/me` |
+| `list_my_payments` | `GET /v1/payments/me` |
+
+| Module (`foundation/`) | Holds |
+|---|---|
+| `orders` | Order rules, creation, reads and listing |
+| `attempts` | Starting an attempt and settling the one in progress |
+| `identity`, `idempotency`, `rate_limit` | Caller, `Idempotency-Key`, creation limit |
+| `timeline`, `lookup`, `store`, `views`, `ids` | Timeline entries, lookup and poller items, transactions, response shapes, identifiers |
+
+```mermaid
+flowchart TD
+    REQ[POST order<br/>Idempotency-Key] --> IDEM{key seen?}
+    IDEM -- same request --> REPLAY[first result]
+    IDEM -- new --> SW{payments available?}
+    SW -- no --> E1[409 PAYMENTS_DISABLED]
+    SW -- yes --> RL[count against rate limit] --> PAY{activity requires payment?}
+    PAY -- no --> E2[409 PAYMENT_NOT_REQUIRED]
+    PAY -- yes --> FIN{existing order<br/>finished?}
+    FIN -- yes --> E3[409 ALREADY_PAID or<br/>ORDER_NOT_PAYABLE]
+    FIN -- no --> EL{self-record checks}
+    EL -- fail --> E4[the event error, unchanged]
+    EL -- pass --> NEW[find the order, or write guard,<br/>order, timeline and lock together]
+    NEW --> ACT{attempt in progress?}
+    ACT -- no --> START[new attempt, provider session]
+    ACT -- yes --> Q{provider status}
+    Q -- pending, unexpired --> SAME[200 with its session]
+    Q -- success --> WAIT[409 PAYMENT_STATE_CHANGED]
+    Q -- failed, expired<br/>or session over --> START
+    START --> OK[201 order and session]
+```
+
+- **One order per guard:** `GUARD#<occurrenceId>#<activityId>#<participantId>` holds `ownerOrderId` and is written only if absent. `occurrenceId` must belong to `eventId`, so one occurrence cannot be paid under two IDs.
+- **Lock:** the order transaction also adds the activity to the event's `paymentLockedActivityIds`, only if the definition is still the one the amount was read from. Otherwise the event is read and checked again.
+- **No second charge:** an attempt starts only on an `OPEN` order (`OPEN` → `IN_PROGRESS`, conditional). Before an attempt is replaced, the provider is asked about it; if it cannot be reached, nothing changes (`502`). An `INITIATED` attempt older than 60 seconds has no session and is marked `FAILED`.
+- **Expired session:** an attempt the provider still calls `PENDING` after `expiresAt` is marked `EXPIRED` and stays watched. An `UNKNOWN` attempt stays `UNKNOWN` until the provider gives a final answer.
+- **Provider failure:** the attempt is `FAILED` (`GATEWAY_ERROR`), the order returns to `OPEN`, and the API returns `502 PAYMENT_GATEWAY_ERROR` (`503` when the provider is not configured).
+- **Stored with a pending attempt:** `sessionPayload` on the attempt, `PORDER#<provider>#<ref>`, and `WATCH#ATTEMPT#<attemptId>` (`pendingShard` `WATCH`, `nextCheckAt` after the first poll delay, `checks`).
+- **Idempotency:** `IDEM#<profileId>#<key>` holds a fingerprint of the request and, on success, its result. A failed request releases the key; an unfinished one can be taken over after 60 seconds.
+- **Rate limit:** `RATE#<profileId>#<window start>` counts order and attempt requests in fixed windows (`riderRateLimit`). Replays are not counted.
+- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged). `from`/`to` are order statuses; the actor is the `profileId`, `SYSTEM` or `GATEWAY`.
+- **My payments:** the tours come from `RiderTours`; each is read through `ParticipantIndex` under the caller's Rider ID and pre-registration ID, then filtered by `profileId`. Tours without a `Payment` table are skipped.
+
 ## Activity payment flow
 
 ```mermaid
@@ -291,7 +343,7 @@ sequenceDiagram
     participant I as integration and gateway
     participant CB as PaymentCallbackApi
     App->>API: create order (Idempotency-Key)
-    API->>F: switch, rate limit, idempotency
+    API->>F: idempotency, switch, rate limit
     F->>C: eligibility check, no writes
     F->>F: guard, order, timeline, lock the activity payment
     F->>I: create session
@@ -320,7 +372,7 @@ If the callback does not arrive, the status poller queries the provider and appl
 
 ## Open points for the contract review
 
-The app plans (rider and management) should be checked against these before phase B6. Each row is what the contract assumes until it is changed.
+The app plans (rider and management) still need to be checked against these; the review was due before phase B6 and has not been held. Each row is what the contract assumes until it is changed.
 
 | # | Point | Assumed |
 |---|---|---|

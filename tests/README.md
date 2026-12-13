@@ -83,6 +83,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_layer_packaging.py` | No dependency or Lambda runtime package collides with `foundation`, `integration` or `gateway`; the common layer does not import them |
 | `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit |
 | `test_payments_settings.py` | Payment settings, switch and cache, merchant validation, credential status, per-tour enable, and their APIs |
+| `test_payments_orders.py` | Rider orders and attempts: order rules, guard and lock, idempotency, rate limit, attempt reuse and replacement, gateway failures, listing and ownership |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |
 | `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |

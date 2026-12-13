@@ -153,6 +153,8 @@ class PaymentAttempt:
     offlineReference: Optional[str] = None
     paidOn: Optional[str] = None
     expiresAt: Optional[str] = None
+    # Provider-specific launch data, returned again while the attempt is pending.
+    sessionPayload: Optional[Dict[str, Any]] = None
     createdBy: Optional[str] = None
     createdAt: str = field(default_factory=utc_now_iso)
     updatedAt: str = field(default_factory=utc_now_iso)

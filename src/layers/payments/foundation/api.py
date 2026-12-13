@@ -2,13 +2,16 @@
 
 import functools
 import json
+import re
 from typing import Any, Dict
 
 from handler_utils import api_handler
 from response import error_response
-from validation import ValidationError
+from validation import ValidationError, validate_tour_id
 
 from foundation.errors import PaymentError
+
+_ORDER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def payment_api_handler(error_message: str):
@@ -40,6 +43,21 @@ def json_body(event: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(body, dict):
         raise ValidationError("Request body must be a JSON object")
     return body
+
+
+def tour_id_of(event: Dict[str, Any]) -> str:
+    """The validated ``tourId`` of the path."""
+    tour_id = (event.get("pathParameters") or {}).get("tourId") or ""
+    validate_tour_id(tour_id)
+    return tour_id
+
+
+def order_id_of(event: Dict[str, Any]) -> str:
+    """The validated ``orderId`` of the path."""
+    order_id = (event.get("pathParameters") or {}).get("orderId") or ""
+    if not _ORDER_ID.fullmatch(order_id):
+        raise ValidationError("orderId is not a valid ID")
+    return order_id
 
 
 def caller_id(event: Dict[str, Any]) -> str:
