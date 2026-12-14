@@ -2,7 +2,8 @@
 Archive tour Lambda function
 
 Archives a completed tour by optionally exporting data to S3
-and deleting tour-specific DynamoDB tables.
+and deleting tour-specific DynamoDB tables. A tour with unfinished payments or
+refunds is not archived.
 
 Tables are processed one at a time. A failed export stops the run before that
 table is deleted, and running archive again continues with what is left.
@@ -31,6 +32,8 @@ from models import TourStatus, TOUR_TABLE_TYPES, utc_now_iso
 from rbac import require_permission, Permission
 from self_service_policy import apply_tour_defaults
 
+from foundation import archive_guard
+
 sys.path.insert(0, "/opt/python")
 
 logger = get_logger(__name__)
@@ -40,6 +43,9 @@ s3_client = boto3.client("s3")
 
 # Appended to the description so an archived record still shows it was cancelled.
 CANCELLED_TOUR_MARKER = "CANCELLED TOUR"
+
+# Payment records are kept for 8 years: a PhotosBucket lifecycle rule matches this tag.
+PAYMENT_RETENTION_TAG = "retention=payments-8y"
 
 
 def _is_deleted_or_deleting(table_name):
@@ -75,11 +81,13 @@ def _export_table_to_s3(table_name, tour_id, table_type):
 
     # Write to S3
     key = f"archives/{tour_id}/{table_type}.json"
+    tags = {"Tagging": PAYMENT_RETENTION_TAG} if table_type == "Payment" else {}
     s3_client.put_object(
         Bucket=bucket,
         Key=key,
         Body=json.dumps(items, default=str),
         ContentType="application/json",
+        **tags,
     )
 
     logger.info(
@@ -134,13 +142,16 @@ def lambda_handler(event, context):
         tourId: Tour identifier
 
     Query Parameters:
-        exportToS3: Whether to export data to S3 before deletion (default: true)
+        exportToS3: Whether to export data to S3 before deletion (default: true).
+            The Payment table is always exported, for its 8-year retention
         deleteTables: Whether to delete tour-specific tables (default: true)
 
     Steps:
-        1. Verify tour exists and status is ACTIVE, COMPLETED or CANCELLED
-        2. For each tour-specific table, optionally export its data to S3 and
-           record the export key on the tour
+        1. Verify tour exists and status is ACTIVE, COMPLETED or CANCELLED, and
+           that no payment order is in progress and no refund is pending
+           (PAYMENTS_NOT_SETTLED otherwise; nothing is exported or deleted)
+        2. For each tour-specific table, optionally export its data to S3 (the
+           Payment table always) and record the export key on the tour
         3. Optionally delete that table. A failed export stops here with
            ARCHIVE_EXPORT_FAILED and leaves the tour status unchanged
         4. Update Tour status to ARCHIVED (a CANCELLED tour also gets
@@ -191,6 +202,21 @@ def lambda_handler(event, context):
             f"Current status: {current_status}"
         )
 
+    unsettled = archive_guard.unsettled(tour_id)
+    if any(unsettled.values()):
+        logger.warning(
+            "Archive of tour %s refused, payments not settled: %s", tour_id, unsettled
+        )
+        return error_response(
+            error_code="PAYMENTS_NOT_SETTLED",
+            message=(
+                "The tour has payments or refunds that are not final. "
+                "Archive it once they are."
+            ),
+            status_code=409,
+            details=unsettled,
+        )
+
     logger.info(
         "Archiving tour: %s (export=%s, delete=%s)",
         tour_id,
@@ -205,7 +231,8 @@ def lambda_handler(event, context):
     for table_type in TOUR_TABLE_TYPES:
         table_name = get_tour_table_name(table_type, tour_id)
 
-        if export_to_s3:
+        # Payment records are retained even when no export was asked for.
+        if export_to_s3 or table_type == "Payment":
             try:
                 key = (
                     None

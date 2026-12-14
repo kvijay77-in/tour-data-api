@@ -235,7 +235,7 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 | `POST /v1/tours` | None | None | Required: `tourId, name, startDate, endDate, rideCount`; Optional: `description, selfQuitRidingAllowed` (default `false`), `provisioning` | `tourId` format + uniqueness; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer (total rides planned for the tour, may exceed the number of tour days); `selfQuitRidingAllowed` must be boolean; `provisioning` is boolean, defaults to `false`, is not stored in TourMaster, and provisions 15 tour tables only when `true`; successful provisioning sets `provisionedAt` |
 | `PUT /v1/tours` | None | None | Required: `tourId`; Optional: `name, startDate, endDate, description, rideCount, status, selfQuitRidingAllowed, provisioning` | Tour must exist; `tourId` format; dates `YYYY-MM-DD`; `endDate >= startDate`; `rideCount` must be a positive integer; `status` in `PLANNING, PROVISIONING, OPEN, ACTIVE, COMPLETED, ARCHIVED, CANCELLED` (transitions are not enforced; set `OPEN` to start registration, `CANCELLED` to cancel); `selfQuitRidingAllowed` must be boolean when supplied; `provisioning` is boolean and defaults to `false`; when `provisioning=false`, only TourMaster is updated; when `provisioning=true`, provisioning is allowed only when `provisionedAt` is absent, then it creates 15 tables and sets `provisionedAt`; repeat provisioning is rejected |
 | `PUT /v1/tours/{tourId}/provision` | `tourId` (required) | None | None | Tour must exist and have `provisionedAt`; reruns idempotent provisioning to create only missing or newly defined table types, including `EventRegistration`, `TourApplicant` and `Payment`; does not modify TourMaster, including `provisionedAt` |
-| `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE`, `COMPLETED` or `CANCELLED`; ARCHIVED cannot be archived again; archiving a `CANCELLED` tour appends `CANCELLED TOUR` to `description`; a failed export returns `500 ARCHIVE_EXPORT_FAILED` and stops without deleting that table or the remaining ones; run the request again to continue |
+| `POST /v1/tours/{tourId}/archive` | `tourId` (required) | `exportToS3` (optional, default true; the `Payment` table is exported even when `false`), `deleteTables` (optional, default true) | None | Tour exists; status must be `ACTIVE`, `COMPLETED` or `CANCELLED`; ARCHIVED cannot be archived again; a payment order in progress or a pending refund returns `409 PAYMENTS_NOT_SETTLED` and nothing is exported or deleted; archiving a `CANCELLED` tour appends `CANCELLED TOUR` to `description`; a failed export returns `500 ARCHIVE_EXPORT_FAILED` and stops without deleting that table or the remaining ones; run the request again to continue |
 
 #### Riders
 
@@ -452,7 +452,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 
 #### Payments
 
-> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback; (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export; (phase B9) refunds and their retry, reversal events, and the exceptions list and resolve; (phase B10) the status poller and the settlement list and details. All other payment endpoints and the tour archive check follow in phases B11–B13 of the payments backend plan. Design: [Payments](payments.md).
+> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback; (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export; (phase B9) refunds and their retry, reversal events, and the exceptions list and resolve; (phase B10) the status poller and the settlement list and details; (phase B11) bank formats, bank uploads and lines and the reconciliation report; (phase B12) the due reminder; (phase B13) the tour archive check. Design: [Payments](payments.md).
 
 ##### Base URLs
 
@@ -609,7 +609,7 @@ These apply to the existing management and rider base URLs.
 | Rider self-record | Completing a payment activity is `409 PAYMENT_REQUIRED`; opting out is unchanged |
 | Staff record and scan | On a payment activity `409 USE_OFFLINE_PAYMENT` |
 | Record cancel (staff and rider) | A payment record is `409 PAYMENT_RECORD_NOT_CANCELLABLE` |
-| Tour archive | `409 PAYMENTS_NOT_SETTLED` while an order or refund is not final |
+| Tour archive | `409 PAYMENTS_NOT_SETTLED` while an order is `IN_PROGRESS` or a refund is `REQUESTED` or `PENDING` ([Archive Tour](#archive-tour)) |
 
 ### API Examples
 
@@ -903,6 +903,24 @@ Response `200 OK`. Only non-empty tables are exported. `deletedTables` is a coun
   },
   "exportedTables": ["TourRider", "Ride", "CheckIn", "EventRegistration"],
   "deletedTables": 15
+}
+```
+
+A tour with a payment order in progress or a refund that is not final is not archived, whatever the query parameters; nothing is exported or deleted. The `Payment` table is exported even with `exportToS3=false`, and the export is kept for 8 years. See [Tour archive](payments.md#tour-archive).
+
+Response `409 Conflict`:
+```json
+{
+  "success": false,
+  "error": {
+    "code": "PAYMENTS_NOT_SETTLED",
+    "message": "The tour has payments or refunds that are not final. Archive it once they are.",
+    "details": {
+      "ordersInProgress": 1,
+      "refundsPending": 0
+    }
+  },
+  "timestamp": "2026-03-01T10:00:00Z"
 }
 ```
 
@@ -4181,6 +4199,7 @@ Ride self-service also uses existing errors including `RIDE_CLOSED`, `DUPLICATE_
 | Code | HTTP | When returned |
 |---|---:|---|
 | `ARCHIVE_EXPORT_FAILED` | 500 | The S3 export of a tour table failed during [Archive Tour](#archive-tour); `details.failedTable` names the table |
+| `PAYMENTS_NOT_SETTLED` | 409 | A payment order is in progress or a refund is not final; `details` has `ordersInProgress` and `refundsPending` |
 
 ### Event and hotel errors
 

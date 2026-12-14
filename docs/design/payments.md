@@ -697,6 +697,23 @@ flowchart TD
 
 **Payable today** means the rider self-record checks would pass now, applied to all participants at once (`event_engine.self_record_candidates`): an `ACTIVE` occurrence with the activity window open and self-service allowed, an eligible applicant or active (and, if required, registered) rider, prerequisites and sequence met, and no record (paid or opted out). A participant with a payment in progress for the activity is left out.
 
+## Tour archive
+
+`ArchiveTourFunction` attaches `PaymentsLayer` and asks `foundation.archive_guard` before it exports or deletes anything. The guard reads the tour's `Payment` table consistently (the indexes lag behind, and a refund given up at the poll limit has no work item).
+
+```mermaid
+flowchart TD
+    A[POST /v1/tours/tourId/archive] --> B{order IN_PROGRESS, or<br/>refund REQUESTED or PENDING?}
+    B -- yes --> R[409 PAYMENTS_NOT_SETTLED with counts<br/>nothing exported or deleted]
+    B -- no, or no Payment table --> C[export and delete the tour tables<br/>Payment is exported even with exportToS3=false]
+    C --> D[Payment.json is tagged retention=payments-8y<br/>PhotosBucket expires it after 2922 days]
+```
+
+- An `OPEN` order (an unpaid request or activity) does not block the archive.
+- `PaymentLookup` and `PaymentReconciliation` rows keep `tourId` and `orderId`, so reconciliation history and exceptions survive the archive.
+- The `Payment` table is exported even with `exportToS3=false`, so the 8-year retention always applies. A failed export stops the archive with `ARCHIVE_EXPORT_FAILED`, as for the other tables.
+- The payments switch does not apply.
+
 ## Activity payment flow
 
 ```mermaid
@@ -753,3 +770,5 @@ The app plans (rider and management) still need to be checked against these; the
 | 15 | The plan and HLD skip a line that was already imported, without saying how equal rows of one statement are told apart | Both are kept; they are skipped only when a later statement repeats them |
 | 16 | A reference short enough to appear by chance (a receipt number such as `42`) | References under 6 characters are never matched automatically |
 | 17 | Reminders while payments are off, which the requirements do not cover | Rejected with `409 PAYMENTS_DISABLED`, as the rider payment UI is hidden |
+| 18 | Two states that block the archive can stay: a refund left `PENDING` at the poll limit (point 13; resolving its exception does not change it), and an order whose attempt is still `INITIATED` because the creating request crashed | The tour is not archived until a callback, a retry by the rider or an offline payment settles it; there is no override |
+| 19 | Payment activity after the archive: a late success of an `EXPIRED` or `UNKNOWN` attempt, and a settlement that lists a payment made shortly before | The late success is only logged; the settlement line raises `SETTLEMENT_UNKNOWN`, and later `SETTLEMENT_MISSING` |

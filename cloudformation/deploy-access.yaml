@@ -219,6 +219,11 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-artifacts-${AWS::AccountId}/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-photos-${AWS::AccountId}/*'
+          # The retention tag of the Payment tour archive export.
+          - Sid: TourArchiveTags
+            Effect: Allow
+            Action: s3:PutObjectTagging
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-photos-${AWS::AccountId}/archives/*'
           # Payments data bucket (bank statements, settlement reports): no delete, retention is by lifecycle.
           - Sid: PaymentsBucketObjects
             Effect: Allow

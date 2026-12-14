@@ -68,6 +68,7 @@ flowchart LR
 ```
 
 - **One-way dependency:** the main stack passes values into the nested stack and reads only its outputs. Payment code imports the common layer; the common layer never imports payment code.
+- **Archive guard:** `ArchiveTourFunction` is the one main-stack function that attaches `PaymentsLayer`, to refuse archiving a tour with unfinished payments ([Tour archive](payments.md#tour-archive)).
 - **Naming:** payment functions get `STACK_NAME` = the main stack name, so tour table names and IAM patterns are the same in both stacks.
 - **Modes:** the `PaymentAllowedModes` parameter fixes the gateway modes per environment. CloudFormation rules allow only `LIVE` in prod and reject `LIVE` elsewhere.
 - **Design:** see [Payments design](payments.md).

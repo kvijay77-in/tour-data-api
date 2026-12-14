@@ -34,6 +34,7 @@ entries:
     code:
       - "src/functions/tours/provision_tour.py"
       - "src/functions/tours/archive_tour.py"
+      - "src/layers/payments/foundation/archive_guard.py"
       - "scripts/provision_tour.py"
       - "scripts/cleanup_tour_tables.py"
       - "template.yaml#ProvisionTourFunction"
@@ -43,6 +44,8 @@ entries:
         heading: "Provisioning and lifecycle"
       - file: docs/design/api-reference.md
         heading: "Tours"
+      - file: docs/design/payments.md
+        heading: "Tour archive"
       - file: docs/guides/deployment.md
         heading: "After Deployment: Provisioning a Tour"
     note: "Provisioning is idempotent repair and never changes provisionedAt. Archive exports, then deletes, the same table inventory."

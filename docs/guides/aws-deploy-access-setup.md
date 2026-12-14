@@ -174,7 +174,7 @@ aws cloudformation describe-stacks \
   --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table
 ```
 
-**Existing environments: update these stacks before deploying payments.** Re-run the commands above for dev and test (non-prod account) and prod (prod account). The update adds what the nested `PaymentsStack` needs: its stack operations, the payments layer, bucket and shared tables, Scheduler schedules and their role, the mock secret seed and the matching boundary permissions, and the reserved concurrency of the payment callback function. Update the stack again if it was last updated before the callback API was added.
+**Existing environments: update these stacks before deploying payments.** Re-run the commands above for dev and test (non-prod account) and prod (prod account). The update adds what the nested `PaymentsStack` needs: its stack operations, the payments layer, bucket and shared tables, Scheduler schedules and their role, the mock secret seed and the matching boundary permissions, and the reserved concurrency of the payment callback function. Update the stack again if it was last updated before the callback API was added, or before the tour archive guard (the boundary now allows `s3:PutObjectTagging` on `archives/*` of the photos bucket).
 
 ## Step 4: GitHub secrets
 
@@ -326,7 +326,7 @@ All permissions are limited to the target stack's resource names (`<env>-*`), th
 | SSM | Create, update, tag and delete parameters under `/tour-data-api/<env>/` (client app configuration, public values); create and tag parameters under `/<env>/payments/mock/` (mock signing secret) | Everything else, including reading any SecureString and writing the Expo token or real gateway secrets |
 | KMS, CloudWatch Logs | – | Everything |
 
-The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets and get/put on the payments data bucket, `ssm:DescribeParameters` (names only; IAM cannot scope it), Cognito user administration, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
+The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets and get/put on the payments data bucket, object tagging on the tour archives of the photos bucket, `ssm:DescribeParameters` (names only; IAM cannot scope it), Cognito user administration, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
 
 > A custom `ExpoTokenParamRider` / `ExpoTokenParamMgmt` outside `/<env>/` is blocked by the boundary. Keep Expo token parameters under `/<env>/`, or extend the boundary.
 

@@ -300,3 +300,21 @@ def test_every_notifying_function_may_write_an_inbox():
         statements = str(resource["Properties"]["Policies"])
         writes = "dynamodb:BatchWriteItem" in statements
         assert writes == (name in NOTIFYING), name
+
+
+def test_the_archive_may_tag_payment_exports_for_their_retention():
+    resources = MAIN["Resources"]
+    function = resources["ArchiveTourFunction"]["Properties"]
+    assert any(
+        "s3:PutObjectTagging" in statement["Action"]
+        for policy in function["Policies"]
+        for statement in _policy_statements(policy)
+    )
+    bucket = resources["PhotosBucket"]["Properties"]
+    (rule,) = [
+        rule
+        for rule in bucket["LifecycleConfiguration"]["Rules"]
+        if rule.get("TagFilters")
+    ]
+    assert rule["TagFilters"] == [{"Key": "retention", "Value": "payments-8y"}]
+    assert rule["ExpirationInDays"] == 2922

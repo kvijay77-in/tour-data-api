@@ -773,6 +773,8 @@ Resources:
             - Effect: Allow
               Action:
                 - s3:PutObject
+                # The Payment export is tagged for its 8-year retention.
+                - s3:PutObjectTagging
               Resource:
                 - !Sub '${PhotosBucket.Arn}/archives/*'
       Events:
@@ -4929,6 +4931,13 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 90
+          # Tour archives of payment records are kept for 8 years.
+          - Id: ExpirePaymentArchives
+            Status: Enabled
+            TagFilters:
+              - Key: retention
+                Value: payments-8y
+            ExpirationInDays: 2922
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-photos'
