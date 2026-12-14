@@ -288,6 +288,19 @@ def check_staff_record_applicant(
     return applicant, None
 
 
+def self_record_applicants(
+    tour_id: str, activity: Dict[str, Any]
+) -> List[Dict[str, Any]]:
+    """Every applicant who passes the rules of ``check_self_record_applicant``."""
+    if _tour_registration_error(id_sequence.get_tour(tour_id)):
+        return []
+    return [
+        applicant
+        for applicant in applicant_service.all_applicants(tour_id)
+        if not _status_eligibility_error(activity, applicant)
+    ]
+
+
 def payment_completion(
     tour_id: str,
     event_definition: Dict[str, Any],

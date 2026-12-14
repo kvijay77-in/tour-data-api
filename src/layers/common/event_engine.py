@@ -2129,6 +2129,66 @@ def check_self_record_eligibility(
     return context, None
 
 
+def self_record_candidates(
+    tour_id: str, event_definition: Dict[str, Any], activity: Dict[str, Any]
+) -> List[Tuple[str, str, str]]:
+    """``(occurrenceId, participantId, profileId)`` of everyone who could record the
+    activity themselves today.
+
+    The rules of ``check_self_record_eligibility``, applied to all participants of
+    the event with each table read once. Used for payment due reminders.
+    """
+    occurrences = [
+        occurrence
+        for occurrence in _event_occurrences(tour_id, event_definition["eventId"])
+        if not (
+            _occurrence_open_error(occurrence, activity, {}, True)
+            or _self_service_error(event_definition, occurrence, activity)
+            or _unavailable_activity_error(occurrence, activity)
+        )
+    ]
+    if not occurrences:
+        return []
+
+    applicant_event = event_effects.is_applicant_event(event_definition)
+    if applicant_event:
+        import applicant_events  # pylint: disable=import-outside-toplevel
+
+        participants = {
+            item["preRegistrationId"]: item.get("profileId")
+            for item in applicant_events.self_record_applicants(tour_id, activity)
+        }
+    else:
+        participants = {
+            item["riderId"]: item.get("profileId")
+            for item in scan_tour_items("TourRider", tour_id)
+            if event_registration.is_active_rider(item)
+        }
+
+    found = []
+    for occurrence in occurrences:
+        occurrence_id = occurrence["occurrenceId"]
+        eligible = participants
+        if not applicant_event and event_definition.get("registrationEnabled") is True:
+            registered = {
+                item.get("riderId")
+                for item in event_registration.list_registrations(
+                    tour_id, occurrence_id
+                )
+            }
+            eligible = {k: v for k, v in participants.items() if k in registered}
+        records = occurrence_records(tour_id, occurrence_id)
+        found.extend(
+            (occurrence_id, participant_id, profile_id)
+            for participant_id, profile_id in eligible.items()
+            if profile_id
+            and not record_rules_error(
+                event_definition, occurrence, activity, records, participant_id
+            )
+        )
+    return found
+
+
 def check_staff_payment_eligibility(
     tour_id: str,
     event_id: str,

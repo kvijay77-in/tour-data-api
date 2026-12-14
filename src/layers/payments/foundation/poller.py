@@ -130,7 +130,8 @@ def _give_up(found: Dict[str, Any], attempt: Record) -> None:
         )
     )
     # A change since the read leaves the item due, and the next run decides again.
-    store.try_commit(operations)
+    if store.try_commit(operations):
+        exceptions.announce(operations)
 
 
 def _check_attempt(item: Record, config: Record) -> None:

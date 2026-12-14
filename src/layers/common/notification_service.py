@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -28,6 +29,21 @@ DEFAULT_MAX_TITLE_LENGTH = 120
 DEFAULT_MAX_MESSAGE_LENGTH = 500
 LIMITS_CONFIG_TYPE = "NOTIFICATION"
 LIMITS_CONFIG_ID = "LIMITS"
+# The values a target may hand to the apps. Anything else in the context, such as a
+# payment reference, stays out of the inbox target and the push payload.
+TARGET_PARAM_KEYS = frozenset(
+    {
+        "tourId",
+        "rideId",
+        "stageNumber",
+        "riderId",
+        "eventId",
+        "occurrenceId",
+        "activityId",
+        "orderId",
+        "uploadId",
+    }
+)
 
 AUDIENCE_PATTERNS: Sequence[re.Pattern[str]] = (
     re.compile(r"^ALL$"),
@@ -330,6 +346,26 @@ def _to_epoch_seconds(value: datetime) -> int:
     return int(value.timestamp())
 
 
+def _build_target(target: Any, context: Dict[str, Any]) -> Any:
+    """The rule's target, with the values of its ``paramKeys`` added as ``params``.
+
+    Values are text: the push sender could not send a number read from a stream.
+    A key without a value is left out.
+    """
+    if not isinstance(target, dict):
+        return target
+    params = {
+        key: str(context[key])
+        for key in target.get("paramKeys") or []
+        if key in TARGET_PARAM_KEYS
+        and isinstance(context.get(key), (str, int, Decimal))
+        and context[key] != ""
+    }
+    if not params:
+        return target
+    return {**target, "params": {**(target.get("params") or {}), **params}}
+
+
 def _build_notification_item(
     audience: str,
     notification_id: str,
@@ -340,6 +376,7 @@ def _build_notification_item(
     body: str,
     tour_id: Optional[str],
     actor: Optional[str],
+    target: Any,
 ) -> Dict[str, Any]:
     ttl_hours = int(rule.get("ttlHours") or 24)
     expires = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
@@ -352,7 +389,7 @@ def _build_notification_item(
         "body": body,
         "priority": rule.get("priority", "NORMAL"),
         "androidChannel": rule.get("androidChannel", "general"),
-        "target": rule.get("target", {}),
+        "target": target,
         "createdBy": actor or "system",
         "push": bool(rule.get("push", False)),
         "createdAt": created_at,
@@ -408,6 +445,7 @@ def notify(
         limits = _get_notification_limits()
         title = title[: limits["maxTitleLength"]]
         body = body[: limits["maxMessageLength"]]
+        target = _build_target(rule.get("target", {}), rendered_context)
 
         items_by_table: Dict[str, List[Dict[str, Any]]] = {}
         for audience in validated_audiences:
@@ -422,6 +460,7 @@ def notify(
                     body,
                     tour_id,
                     actor,
+                    target,
                 )
                 items_by_table.setdefault(table_name, []).append(item)
 

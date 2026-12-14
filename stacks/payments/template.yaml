@@ -1010,6 +1010,19 @@ Resources:
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys: ['IDEM#*', 'WATCH#*']
+            # Notifications to riders.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
       Events:
         HttpApi:
           Type: HttpApi
@@ -1038,12 +1051,90 @@ Resources:
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys: ['WATCH#*']
+            # Notifications to riders.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
       Events:
         HttpApi:
           Type: HttpApi
           Properties:
             ApiId: !Ref PaymentsMgmtApi
             Path: /v1/tours/{tourId}/payments/requests/{orderId}/cancel
+            Method: POST
+
+  SendPaymentReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: send_payment_reminder.lambda_handler
+      Description: Remind participants of a payment that is due
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # The orders named, and those with a payment in progress.
+            - Effect: Allow
+              Action: [dynamodb:BatchGetItem, dynamodb:Query]
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*/index/StatusIndex'
+            # The rules that decide who can pay an activity today.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventRegistration-*'
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
+            # Notifications to riders.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/tours/{tourId}/payments/reminders
             Method: POST
 
   GetPaymentSummaryFunction:
@@ -1571,6 +1662,22 @@ Resources:
             - Effect: Allow
               Action: s3:PutObject
               Resource: !Sub '${PaymentsDataBucket.Arn}/settlement-reports/*'
+            # Notifications to administrators.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
 
   # EventBridge Scheduler. One role that may only invoke the two jobs.
   SchedulerRole:

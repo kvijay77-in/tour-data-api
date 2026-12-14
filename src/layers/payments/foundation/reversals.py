@@ -200,6 +200,9 @@ def _apply(
     )
     if not store.try_commit(operations):
         return None
+    # Money taken back has its own alert; otherwise a new case is announced.
     if takes:
         notify.payment_reversed(order, event.amountPaise)
+    else:
+        exceptions.announce(operations)
     return Outcome.APPLIED

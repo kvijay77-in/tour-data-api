@@ -14,7 +14,16 @@ from dynamodb_utils import batch_get_tour_items
 from models import ParticipantScope, TourStatus, utc_now_iso
 from validation import ValidationError, validate_iso_datetime, validate_rider_id
 
-from foundation import audit, lookup, records, settings, store, timeline, views
+from foundation import (
+    audit,
+    lookup,
+    notify,
+    records,
+    settings,
+    store,
+    timeline,
+    views,
+)
 from foundation.errors import PaymentError
 from foundation.ids import new_id
 from foundation.models import OrderPurpose, OrderStatus, PaymentOrder
@@ -195,6 +204,7 @@ def _create_order(
         ]
     )
     if written:
+        notify.payment_requested(order)
         return order
     existing = records.get_record(tour_id, guard_id, "GUARD")
     if not existing:
@@ -287,4 +297,5 @@ def cancel_request(
     audit.log_audit(
         "PAYMENT_REQUEST_CANCELLED", actor, tourId=tour_id, orderId=order_id
     )
+    notify.payment_request_cancelled(order, reason)
     return views.staff_order(records.load_records(tour_id, order_id))

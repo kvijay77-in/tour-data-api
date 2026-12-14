@@ -1,5 +1,5 @@
 # Notifications design
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-14_
 
 This document defines the approved notification framework for `tour-data-api`. It is the backend source of truth for notification data model, routing, APIs, and push delivery.
 
@@ -93,6 +93,21 @@ sequenceDiagram
   SND->>INBOX: cleanup stale push tokens
 ```
 
+Payment functions call `notify()` the same way, always after the payment change is committed:
+
+```mermaid
+flowchart LR
+  P[Payment success or failure] --> N[notify]
+  Q[Request created or cancelled] --> N
+  R[Refund or reversal] --> N
+  X[New exception] --> N
+  U[Bank upload processed] --> N
+  M[Staff payment reminder] --> N
+  N --> RI[(RiderNotification<br/>PROFILE#)]
+  N --> MI[(MgmtNotification<br/>GROUP#ADMINISTRATOR)]
+  RI & MI --> S[Push Sender]
+```
+
 ### 2.3 Inbox read/unread
 
 ```mermaid
@@ -143,6 +158,26 @@ The API Gateway still declares the previous `/v1/tours/{tourId}/notifications` h
 - SK `status`
 
 Used for status/applicant audience fan-out. Rows are written by the [tour registration](tour-registration.md) workflow on every applicant status change, so `TOUR#<t>#STATUS#<s>` and `TOUR#<t>#APPLICANTS` resolve to applicants.
+
+### 3.4 Target parameters
+
+A rule's `target` names a `screen` and the `paramKeys` the screen takes. When a notification is written, `notify()` adds `params` with the values of those keys from the context:
+
+```json
+"target": {
+  "screen": "PaymentReceipt",
+  "paramKeys": ["tourId", "orderId"],
+  "params": { "tourId": "TOT-2027", "orderId": "ord_01J8…" }
+}
+```
+
+The inbox API returns the stored `target`, and the push payload carries it as `data.target`.
+
+- **Allowed keys:** `tourId`, `rideId`, `stageNumber`, `riderId`, `eventId`, `occurrenceId`, `activityId`, `orderId`, `uploadId`. Any other key is ignored, so no other context value reaches the push service. A new ID needs to be added to `notification_service.TARGET_PARAM_KEYS`.
+- **Values** are text. A key without a value is left out, and `params` is absent when none has one. Apps must treat every parameter as optional.
+- **One notification, one set of values:** every recipient gets the same `params`, so a notification to many people carries only what they share.
+- Parameters a rule already holds in `target.params` are kept; a context value replaces the same key.
+- Notifications written before this have no `params`.
 
 ## 4) Audience expression support
 
@@ -225,6 +260,27 @@ Business handlers should call `notify()` non-blocking for:
 
 Applicant notification context: `tourId`, `tourName`, `eventId`, `eventName`, `activityId`, `activityName`, `profileId`, `riderName`, `preRegistrationId`, `riderId`, `status`, `statusLabel`, `closesOn`. Rider taps open the `TourRegistration` screen with `tourId`.
 
+### Payment rules
+
+Triggers are listed in [Payments design](payments.md#notifications). All have `version` 1, `push`, priority `NORMAL` and a 168-hour TTL; only the reminder has `allowOverride`, because it names its recipients.
+
+| Rule | Category | Audience | Target screen (`paramKeys`) |
+|---|---|---|---|
+| `PAYMENT_SUCCEEDED` | `PERSONAL` | `PROFILE#{profileId}` | `PaymentReceipt` (`tourId`, `orderId`) |
+| `PAYMENT_FAILED` | `ALERT` | `PROFILE#{profileId}` | `Payments` (`tourId`, `orderId`) |
+| `PAYMENT_REQUESTED` | `PERSONAL` | `PROFILE#{profileId}` | `Payments` (`tourId`, `orderId`) |
+| `PAYMENT_DUE_REMINDER` | `ALERT` | `PROFILE#{profileId}` (override) | `Payments` (`tourId`, `orderId`) |
+| `REFUND_PROCESSED` | `PERSONAL` | `PROFILE#{profileId}` | `PaymentReceipt` (`tourId`, `orderId`) |
+| `PAYMENT_REQUEST_CANCELLED` | `PERSONAL` | `PROFILE#{profileId}` | `Payments` (`tourId`, `orderId`) |
+| `PAYMENT_EXCEPTION_RAISED` | `SYSTEM` | `GROUP#ADMINISTRATOR` | `PaymentExceptions` (`tourId`) |
+| `REFUND_FAILED` | `ALERT` | `GROUP#ADMINISTRATOR` | `PaymentOrderDetail` (`tourId`, `orderId`) |
+| `PAYMENT_REVERSED` | `ALERT` | `GROUP#ADMINISTRATOR` | `PaymentOrderDetail` (`tourId`, `orderId`) |
+| `BANK_UPLOAD_PROCESSED` | `SYSTEM` | `GROUP#ADMINISTRATOR` | `BankUploads` (`uploadId`) |
+
+The apps receive the values as [target parameters](#34-target-parameters). The reminder goes to many riders at once, so it carries `tourId` only.
+
+The payment due reminder has its own endpoint, `POST /v1/tours/{tourId}/payments/reminders`, so that the common reminder code never reads payment orders ([Due reminders](payments.md#due-reminders)).
+
 Rules not seeded are no-op.
 
 ## 10) Event definition notification controls
@@ -290,7 +346,10 @@ Completion means the rider has non-cancelled outcomes for all event activities t
   {"ruleId":"APPLICANT_ACTIVITY_OPEN","category":"ANNOUNCEMENT","audiences":["PROFILE#{profileId}"],"allowOverride":true},
   {"ruleId":"APPLICANT_ACTIVITY_REMINDER","category":"ALERT","audiences":["PROFILE#{profileId}"],"allowOverride":true},
   {"ruleId":"APPLICANT_ADDON_SELECTED","category":"PERSONAL","audiences":["PROFILE#{profileId}"],"allowOverride":true},
-  {"ruleId":"HOTEL_ALLOCATION_PUBLISHED","category":"SYSTEM","audiences":["TOUR#{tourId}#APP#RIDER"]}
+  {"ruleId":"HOTEL_ALLOCATION_PUBLISHED","category":"SYSTEM","audiences":["TOUR#{tourId}#APP#RIDER"]},
+  {"ruleId":"PAYMENT_SUCCEEDED","category":"PERSONAL","audiences":["PROFILE#{profileId}"]},
+  {"ruleId":"PAYMENT_DUE_REMINDER","category":"ALERT","audiences":["PROFILE#{profileId}"],"allowOverride":true},
+  {"ruleId":"PAYMENT_EXCEPTION_RAISED","category":"SYSTEM","audiences":["GROUP#ADMINISTRATOR"]}
 ]
 ```
 

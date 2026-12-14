@@ -92,6 +92,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_poller.py` | Status poller: lock and interval, backoff, lost callbacks, refunds, poll limit, session and request expiry, metrics |
 | `test_payments_settlements.py` | Daily settlement fetch, line matching and mock fees, unknown, mismatched and missing cases, reads |
 | `test_payments_exceptions.py` | Exceptions raised once, listed with unmatched bank lines by permission, filtered, paged and resolved |
+| `test_payments_notifications.py` | Payment rules end to end to the inboxes, request and exception alerts, one alert per event, due reminders (recipients, validation, cap) |
 | `test_payments_bank_upload.py` | Bank CSV formats, parsing and whole-file rejection, duplicate files and lines, match rules, match/unmatch/ignore, report totals and CSV escaping |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |

@@ -144,7 +144,8 @@ def list_all_orders(
 # ----------------------------------------------------------------------------
 
 
-def _require_payments_available(tour_id: str) -> None:
+def require_payments_available(tour_id: str) -> None:
+    """``409 PAYMENTS_DISABLED`` when the tour takes no online payments."""
     tour = records.require_tour(tour_id)
     # An archived tour keeps paymentsEnabled but no longer has tables.
     if tour.get("status") == TourStatus.ARCHIVED.value or not (
@@ -405,7 +406,7 @@ def create_activity_order(
 
     ``201`` with a new attempt, ``200`` when a pending one already exists.
     """
-    _require_payments_available(tour_id)
+    require_payments_available(tour_id)
     _check_rate_limit(profile_id)
     definition, _ = payable_activity(tour_id, request)
     ids = identity.participant_ids(event, tour_id, profile_id)
@@ -435,7 +436,7 @@ def create_attempt(
     event: Dict[str, Any], tour_id: str, profile_id: str, order_id: str
 ) -> Result:
     """Pay a request, or retry an order."""
-    _require_payments_available(tour_id)
+    require_payments_available(tour_id)
     _check_rate_limit(profile_id)
     order = _own_records(tour_id, order_id, profile_id)["order"]
     require_payable(order)

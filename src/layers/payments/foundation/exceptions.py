@@ -14,7 +14,7 @@ from dynamodb_utils import get_table, query_items, shared_table_name
 from models import utc_now_iso
 from validation import ValidationError, validate_tour_id
 
-from foundation import audit, paging
+from foundation import audit, notify, paging
 from foundation.errors import PaymentError
 from foundation.lookup import RETENTION
 from foundation.store import Operation, state_changed
@@ -138,6 +138,17 @@ def exception_op(
     }
 
 
+def announce(operations: List[Operation]) -> None:
+    """Tell the administrators about the cases a committed transaction opened.
+
+    A failed refund has its own alert, so it is not announced a second time.
+    """
+    for operation in operations:
+        item = operation.get("Put", {}).get("Item", {})
+        if item.get("gsi1pk") == f"EXCEPTION#{OPEN}" and item["type"] != REFUND_FAILED:
+            notify.exception_raised(item)
+
+
 def raise_exception(
     kind: str,
     tour_id: Optional[str],
@@ -145,7 +156,10 @@ def raise_exception(
     subject: str,
     details: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """``exception_op`` on its own. Raising a case again changes nothing."""
+    """``exception_op`` on its own, with the alert of a new case.
+
+    Raising a case again changes nothing and tells nobody.
+    """
     put = exception_op(kind, tour_id, order_id, subject, details)["Put"]
     try:
         get_table("PAYMENT_RECONCILIATION_TABLE").put_item(
@@ -154,6 +168,8 @@ def raise_exception(
     except ClientError as error:
         if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
+    else:
+        notify.exception_raised(put["Item"])
     return put["Item"]["exceptionId"]
 
 

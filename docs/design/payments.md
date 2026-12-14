@@ -390,7 +390,7 @@ sequenceDiagram
 
 **Failure or expiry.** The attempt takes the result (`UNKNOWN` can only become `FAILED`). The order returns to `OPEN`, or `EXPIRED` for a request past its expiry, only when this is its newest attempt and it is `IN_PROGRESS`. A result for a successful attempt is ignored.
 
-**Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. Refunds and reversals send `REFUND_PROCESSED` (rider), `REFUND_FAILED` and `PAYMENT_REVERSED` (administrators), with `refundAmount` for the refund rules. The rules are not seeded yet, so nothing is delivered. The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
+**Notifications.** `PAYMENT_SUCCEEDED` and `PAYMENT_FAILED` are sent with the context `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount`, and for a success `utr`, `maskedVpa`, `paidAt`. All payment rules are listed in [Notifications](#notifications). The activity's own notifications (for example `REGISTRATION_STATUS_CHANGED`) are sent as for any record.
 
 ## Offline payments and requests
 
@@ -657,6 +657,46 @@ flowchart TD
 - **Report:** lines by transaction date. `SUGGESTED` counts as unmatched, `MANUAL` as matched. CSV cells that a spreadsheet would run are escaped.
 - **Processor:** 900-second timeout, no retries. The upload URL does not limit the size, so the processor rejects a larger object before reading it.
 
+## Notifications
+
+`foundation/notify.py` calls the common `notification_service.notify` after the change is stored. A notification problem never fails a payment operation. The rules are seeded by `scripts/seed_notification_rules.py`; their templates and targets are in [Notifications design](notifications.md#payment-rules).
+
+| Rule | Sent when | To |
+|---|---|---|
+| `PAYMENT_SUCCEEDED` | A payment succeeds, online or offline | Payer |
+| `PAYMENT_FAILED` | The payment in progress fails or expires at the gateway | Payer |
+| `PAYMENT_REQUESTED` | A request order is created (once, also when the call is repeated) | Participant |
+| `PAYMENT_REQUEST_CANCELLED` | A request is cancelled | Participant |
+| `PAYMENT_DUE_REMINDER` | Staff send a [reminder](#due-reminders) | The recipients |
+| `REFUND_PROCESSED` | A refund succeeds, through or outside the gateway | Payer |
+| `REFUND_FAILED` | A gateway refund fails | Administrators |
+| `PAYMENT_REVERSED` | A reversal or lost dispute takes money back | Administrators |
+| `PAYMENT_EXCEPTION_RAISED` | A new [exception](#exceptions) is stored | Administrators |
+| `BANK_UPLOAD_PROCESSED` | A bank statement upload completes | Administrators |
+
+- **Context:** `tourId`, `tourName`, `orderId`, `profileId`, `title`, `amountPaise`, `amount` (formatted ₹), and where it applies `utr`, `maskedVpa`, `paidAt`, `refundAmount`, `reason`, `exceptionType`, `uploadId`. The email channel renders its receipts from the same context. No seeded template shows `reason`.
+- **One alert per event:** a failed refund and a reversal that takes money back are exceptions too, but send only `REFUND_FAILED` or `PAYMENT_REVERSED`.
+- **Exceptions:** a case written in a transaction is announced after it commits (`exceptions.announce`); `exceptions.raise_exception` announces only a case it newly stored. Unmatched bank lines are not announced one by one; `BANK_UPLOAD_PROCESSED` covers them.
+- **Activity records** send their own notifications as before.
+
+### Due reminders
+
+`POST /v1/tours/{tourId}/payments/reminders` (`send_payment_reminder`, `foundation/reminders.py`, `PAYMENT_MANAGE`). It sends one `PAYMENT_DUE_REMINDER` whose audiences are the `PROFILE#` of each recipient, at most 1000, and is refused while payments are off (`409 PAYMENTS_DISABLED`).
+
+```mermaid
+flowchart TD
+  A[Reminder request] --> B{Payments on for the tour?}
+  B -- no --> R[409 PAYMENTS_DISABLED]
+  B -- yes --> C{Body}
+  C -- orderIds --> D[OPEN orders:<br/>unexpired requests,<br/>activity orders still payable]
+  C -- eventId + activityId --> E[Everyone who could pay the activity today]
+  D --> E2[Drop repeats, cap at 1000]
+  E --> E2
+  E2 --> N[notify PAYMENT_DUE_REMINDER]
+```
+
+**Payable today** means the rider self-record checks would pass now, applied to all participants at once (`event_engine.self_record_candidates`): an `ACTIVE` occurrence with the activity window open and self-service allowed, an eligible applicant or active (and, if required, registered) rider, prerequisites and sequence met, and no record (paid or opted out). A participant with a payment in progress for the activity is left out.
+
 ## Activity payment flow
 
 ```mermaid
@@ -712,3 +752,4 @@ The app plans (rider and management) still need to be checked against these; the
 | 14 | A session that is over while the provider still says `PENDING` | The attempt is `EXPIRED` and the order reopened; it becomes `UNKNOWN` if there is still no final answer at the limit |
 | 15 | The plan and HLD skip a line that was already imported, without saying how equal rows of one statement are told apart | Both are kept; they are skipped only when a later statement repeats them |
 | 16 | A reference short enough to appear by chance (a receipt number such as `42`) | References under 6 characters are never matched automatically |
+| 17 | Reminders while payments are off, which the requirements do not cover | Rejected with `409 PAYMENTS_DISABLED`, as the rider payment UI is hidden |

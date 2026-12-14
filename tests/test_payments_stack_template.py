@@ -155,6 +155,7 @@ def test_routes_are_on_the_payment_apis():
             "POST",
             "/v1/tours/{tourId}/payments/requests/{orderId}/cancel",
         ),
+        ("PaymentsMgmtApi", "POST", "/v1/tours/{tourId}/payments/reminders"),
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/summary"),
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders"),
         ("PaymentsMgmtApi", "GET", "/v1/tours/{tourId}/payments/orders/{orderId}"),
@@ -196,6 +197,10 @@ NOTIFYING = {
     "RetryPaymentRefundFunction",
     "PaymentStatusPollerFunction",
     "ProcessBankUploadFunction",
+    "CreatePaymentRequestsFunction",
+    "CancelPaymentRequestFunction",
+    "PaymentSettlementFetchFunction",
+    "SendPaymentReminderFunction",
 }
 
 
@@ -286,3 +291,12 @@ def test_only_the_bank_processor_reads_uploads_and_only_the_presigner_writes_the
     assert config["DestinationConfig"]["OnFailure"]["Destination"] == (
         "ProcessBankUploadFailureFunction.Arn"
     )
+
+
+def test_every_notifying_function_may_write_an_inbox():
+    for name, resource in PAYMENTS["Resources"].items():
+        if resource["Type"] != "AWS::Serverless::Function":
+            continue
+        statements = str(resource["Properties"]["Policies"])
+        writes = "dynamodb:BatchWriteItem" in statements
+        assert writes == (name in NOTIFYING), name

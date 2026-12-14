@@ -1,12 +1,15 @@
+import importlib.util
 import json
 import os
 import sys
+from decimal import Decimal
 from unittest.mock import patch
 
 import boto3
 import pytest
 from moto import mock_aws
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeSerializer
 
 os.environ.setdefault('AWS_DEFAULT_REGION', 'us-east-1')
 os.environ.setdefault('AWS_ACCESS_KEY_ID', 'testing')
@@ -16,6 +19,7 @@ os.environ.setdefault('AWS_SESSION_TOKEN', 'testing')
 sys.path.insert(0, 'src/layers/common')
 sys.path.insert(0, 'src/functions/notifications')
 
+import notification_service
 from notification_service import notify
 import register_device
 import delete_device
@@ -611,3 +615,115 @@ def test_push_sender_mgmt_user_delivery(ddb):
     with patch.object(push_sender, '_get_ssm_parameter', return_value='token'), patch('urllib.request.urlopen', return_value=_Resp()) as mocked:
         push_sender.lambda_handler(event, None)
         assert mocked.called
+
+
+def test_seeded_payment_rules_are_valid_and_addressed():
+    """The payment rules of ``seed_notification_rules.py``."""
+    path = os.path.join(os.path.dirname(__file__), "..", "scripts", "seed_notification_rules.py")
+    spec = importlib.util.spec_from_file_location("seed_notification_rules", path)
+    seed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(seed)
+    rules = {rule["ruleId"]: rule for rule in seed._default_rules("2026-03-10T09:00:00Z")}
+
+    riders = {
+        "PAYMENT_SUCCEEDED",
+        "PAYMENT_FAILED",
+        "PAYMENT_REQUESTED",
+        "PAYMENT_DUE_REMINDER",
+        "REFUND_PROCESSED",
+        "PAYMENT_REQUEST_CANCELLED",
+    }
+    admins = {
+        "PAYMENT_EXCEPTION_RAISED",
+        "REFUND_FAILED",
+        "PAYMENT_REVERSED",
+        "BANK_UPLOAD_PROCESSED",
+    }
+    for rule_id in riders | admins:
+        rule = rules[rule_id]
+        notification_service.validate_rule_payload(rule)
+        assert rule["version"] == 1
+        expected = "PROFILE#{profileId}" if rule_id in riders else "GROUP#ADMINISTRATOR"
+        assert rule["audiences"] == [expected]
+        assert rule["allowOverride"] is (rule_id == "PAYMENT_DUE_REMINDER")
+
+
+def _notify_with_target(ddb, rule_id, target, context):
+    """The stored rider inbox item of one notification."""
+    ddb.Table(os.environ['NOTIFICATION_RULE_TABLE']).put_item(Item={
+        'ruleId': rule_id,
+        'enabled': True,
+        'audiences': ['PROFILE#p1'],
+        'titleTemplate': 'T',
+        'messageTemplate': 'B',
+        'push': True,
+        'target': target,
+    })
+    assert notify(rule_id, context=context)
+    items = ddb.Table(os.environ['RIDER_NOTIFICATION_TABLE']).scan()['Items']
+    return next(item for item in items if item['ruleId'] == rule_id)
+
+
+def test_target_params_carry_the_listed_ids(ddb):
+    keys = ['tourId', 'stageNumber', 'orderId', 'riderId', 'eventId', 'maskedVpa']
+
+    item = _notify_with_target(
+        ddb,
+        'PARAMS_LISTED',
+        {'screen': 'PaymentReceipt', 'paramKeys': keys},
+        {
+            'tourId': 'TOT-2027',
+            'stageNumber': 0,
+            'orderId': 'ord_1',
+            'riderId': '',
+            'eventId': None,
+            'maskedVpa': 'ri****@okaxis',
+            'rideId': 'RIDE001',
+        },
+    )
+
+    assert item['target'] == {
+        'screen': 'PaymentReceipt',
+        'paramKeys': keys,
+        'params': {'tourId': 'TOT-2027', 'stageNumber': '0', 'orderId': 'ord_1'},
+    }
+
+
+def test_a_target_without_values_stays_as_the_rule_has_it(ddb):
+    target = {'screen': 'RideStatus', 'paramKeys': ['rideId']}
+
+    item = _notify_with_target(ddb, 'PARAMS_NONE', target, {'tourId': 'TOT-2027'})
+
+    assert item['target'] == target
+
+
+def test_params_configured_on_a_rule_are_kept(ddb):
+    target = {'screen': 'TOUR', 'paramKeys': ['tourId'], 'params': {'tab': 'info'}}
+
+    item = _notify_with_target(ddb, 'PARAMS_STATIC', target, {'tourId': 'TOT-2027'})
+
+    assert item['target']['params'] == {'tab': 'info', 'tourId': 'TOT-2027'}
+
+
+def test_the_push_payload_carries_the_target_params(ddb):
+    ddb.Table(os.environ['RIDER_PUSH_DEVICE_TABLE']).put_item(
+        Item={'profileId': 'p1', 'token': 'ExponentPushToken[p1]'}
+    )
+    item = _notify_with_target(
+        ddb,
+        'PARAMS_PUSH',
+        {'screen': 'RideStatus', 'paramKeys': ['rideId', 'stageNumber']},
+        {'rideId': 'RIDE001', 'stageNumber': Decimal('2')},
+    )
+    image = {key: TypeSerializer().serialize(value) for key, value in item.items()}
+    event = {'Records': [{'eventName': 'INSERT', 'dynamodb': {'NewImage': image}}]}
+    sent = []
+
+    with patch.object(push_sender, '_push', lambda messages, rider: sent.extend(messages)):
+        push_sender.lambda_handler(event, None)
+
+    (message,) = sent
+    assert json.loads(json.dumps(message['data']))['target']['params'] == {
+        'rideId': 'RIDE001',
+        'stageNumber': '2',
+    }

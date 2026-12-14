@@ -334,6 +334,7 @@ def _announce(order: Record, attempt: Record, completion: _Completion) -> None:
             order["orderId"],
             type(error).__name__,
         )
+    exceptions.announce(completion.items)
     notify.payment_succeeded(order, attempt)
 
 

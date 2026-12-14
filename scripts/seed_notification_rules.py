@@ -16,6 +16,127 @@ def utc_now_iso() -> str:
     )
 
 
+# (ruleId, category, title, message, screen, paramKeys) of the payment rules.
+_ORDER_KEYS = ["tourId", "orderId"]
+_RIDER_PAYMENT_RULES = [
+    (
+        "PAYMENT_SUCCEEDED",
+        "PERSONAL",
+        "Payment received",
+        "Your payment of {amount} for {title} ({tourName}) was successful.",
+        "PaymentReceipt",
+    ),
+    (
+        "PAYMENT_FAILED",
+        "ALERT",
+        "Payment not completed",
+        "Your payment of {amount} for {title} ({tourName}) did not go through.",
+        "Payments",
+    ),
+    (
+        "PAYMENT_REQUESTED",
+        "PERSONAL",
+        "Payment requested",
+        "Please pay {amount} for {title} ({tourName}).",
+        "Payments",
+    ),
+    (
+        "PAYMENT_DUE_REMINDER",
+        "ALERT",
+        "Payment due",
+        "You have a payment due for {tourName}.",
+        "Payments",
+    ),
+    (
+        "REFUND_PROCESSED",
+        "PERSONAL",
+        "Refund processed",
+        "A refund of {refundAmount} for {title} ({tourName}) has been processed.",
+        "PaymentReceipt",
+    ),
+    (
+        "PAYMENT_REQUEST_CANCELLED",
+        "PERSONAL",
+        "Payment request cancelled",
+        "You no longer need to pay {amount} for {title} ({tourName}).",
+        "Payments",
+    ),
+]
+_ADMIN_PAYMENT_RULES = [
+    (
+        "PAYMENT_EXCEPTION_RAISED",
+        "SYSTEM",
+        "Payment needs attention",
+        "New {exceptionType} case ({tourName}).",
+        "PaymentExceptions",
+        ["tourId"],
+    ),
+    (
+        "REFUND_FAILED",
+        "ALERT",
+        "Refund failed",
+        "The refund of {refundAmount} for {title} ({tourName}) failed.",
+        "PaymentOrderDetail",
+        _ORDER_KEYS,
+    ),
+    (
+        "PAYMENT_REVERSED",
+        "ALERT",
+        "Payment reversed",
+        "{amount} paid for {title} ({tourName}) was taken back.",
+        "PaymentOrderDetail",
+        _ORDER_KEYS,
+    ),
+    (
+        "BANK_UPLOAD_PROCESSED",
+        "SYSTEM",
+        "Bank statement processed",
+        "A bank statement was processed. Review its matches.",
+        "BankUploads",
+        ["uploadId"],
+    ),
+]
+
+
+def _payment_rules(now_iso: str):
+    rows = [
+        (
+            rule_id,
+            category,
+            ["PROFILE#{profileId}"],
+            title,
+            message,
+            screen,
+            _ORDER_KEYS,
+        )
+        for rule_id, category, title, message, screen in _RIDER_PAYMENT_RULES
+    ] + [
+        (rule_id, category, ["GROUP#ADMINISTRATOR"], title, message, screen, keys)
+        for rule_id, category, title, message, screen, keys in _ADMIN_PAYMENT_RULES
+    ]
+    return [
+        {
+            "ruleId": rule_id,
+            "enabled": True,
+            "category": category,
+            "audiences": audiences,
+            "titleTemplate": title,
+            "messageTemplate": message,
+            "push": True,
+            "priority": "NORMAL",
+            "androidChannel": "general",
+            "target": {"screen": screen, "paramKeys": list(keys)},
+            "ttlHours": 168,
+            # The reminder names its recipients itself.
+            "allowOverride": rule_id == "PAYMENT_DUE_REMINDER",
+            "version": 1,
+            "updatedAt": now_iso,
+            "updatedBy": "seed-script",
+        }
+        for rule_id, category, audiences, title, message, screen, keys in rows
+    ]
+
+
 def _default_rules(now_iso: str):
     return [
         {
@@ -395,6 +516,7 @@ def _default_rules(now_iso: str):
             "updatedAt": now_iso,
             "updatedBy": "seed-script",
         },
+        *_payment_rules(now_iso),
     ]
 
 
