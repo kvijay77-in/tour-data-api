@@ -31,8 +31,11 @@ def save_config(
     current: Optional[Dict[str, Any]],
     config: Dict[str, Any],
     actor: str,
+    config_type: str = CONFIG_TYPE,
+    description: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Write a new ``PAYMENT/<config_id>`` value and keep the previous one in ``history``.
+    """Write a new ``<config_type>/<config_id>`` value and keep the previous one in
+    ``history``.
 
     ``current`` is the item the change was built from. The write fails with
     ``409 PAYMENT_STATE_CHANGED`` when somebody else changed it in the meantime.
@@ -49,10 +52,10 @@ def save_config(
             }
         )
     item = {
-        "configType": CONFIG_TYPE,
+        "configType": config_type,
         "configId": config_id,
         "enabled": True,
-        "description": f"Payment {config_id.lower()}",
+        "description": description or f"Payment {config_id.lower()}",
         "version": version + 1,
         "updatedAt": utc_now_iso(),
         "updatedBy": actor,
@@ -88,6 +91,7 @@ def save_config(
     log_audit(
         f"{config_id}_UPDATED",
         actor,
+        configType=config_type,
         fields=",".join(changed) or "none",
         version=item["version"],
     )

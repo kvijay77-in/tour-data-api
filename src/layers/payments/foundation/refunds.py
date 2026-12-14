@@ -15,6 +15,7 @@ from validation import ValidationError
 
 from foundation import (
     audit,
+    bank_targets,
     exceptions,
     lookup,
     notify,
@@ -368,8 +369,12 @@ def create_refund(
             actor,
         ),
     ]
-    if not outside:
-        operations.append(_watch_op(tour_id, refund))
+    # A bank statement debit can later confirm a refund made outside the gateway.
+    operations.append(
+        bank_targets.refund_op(tour_id, refund)
+        if outside
+        else _watch_op(tour_id, refund)
+    )
     store.commit(operations)
     audit.log_audit(
         "PAYMENT_REFUND_CREATED",

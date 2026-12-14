@@ -32,7 +32,7 @@ The payments nested stack (`stacks/payments/template.yaml`) owns two more shared
 | Resource | Key | Purpose |
 |---|---|---|
 | `PaymentLookup` | `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | Gateway reference lookups, poller work items, successes waiting for a settlement, replay guards, idempotency, rate limits, job locks, mock gateway state |
-| `PaymentReconciliation` | `pk` + `sk`; GSI `TypeStatusIndex` (`gsi1pk`, `gsi1sk`); TTL `expiresAt` | Settlements, bank uploads and lines, exceptions; survives tour archive |
+| `PaymentReconciliation` | `pk` + `sk`; GSI `TypeStatusIndex` (`gsi1pk`, `gsi1sk`); TTL `expiresAt` | Settlements, bank uploads, lines and import hashes, offline bank transfers and outside refunds waiting for a statement line (`EXPECTED#`), exceptions; survives tour archive |
 | `<stack>-payments-data-<account>` (S3) | `bank-uploads/`, `settlement-reports/` | Bank statements and settlement reports; private, encrypted, objects expire after 8 years (2922 days) |
 
 ## Tour-specific tables

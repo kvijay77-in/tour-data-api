@@ -5,7 +5,7 @@ _Last updated: 2026-12-14_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes), the [exceptions list](#exceptions) and the [status poller and settlements](#status-poller-and-settlements). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes), the [exceptions list](#exceptions), the [status poller and settlements](#status-poller-and-settlements) and [bank statement reconciliation](#bank-statement-reconciliation). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -58,7 +58,7 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 |---|---|---|
 | `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>` or `GUARD#REQUEST#<hash>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. A guard allows one order per participant, activity and occurrence, and one per participant of a repeated request |
 | `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#` references to `tourId`, `orderId` and `SETTLEREF#` to `settlementId` (8 years); `WATCH#ATTEMPT#`, `WATCH#REFUND#` and `WATCH#EXPIRY#` poller items; `SETTLEWAIT#` unsettled successes; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
-| `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive). Unmatched bank lines have `gsi1pk` `BANK_LINE#UNMATCHED` |
+| `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, `EXPECTED#` bank transfers and outside refunds waiting for a statement line, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive). Bank lines have `gsi1pk` `BANK_LINE#<status>` |
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
 | `Event-{tourId}` | Activity `payment` block; definition `paymentLockedAt`, `paymentLockedActivityIds` | Payment configuration; an activity is locked by its first order |
@@ -516,7 +516,7 @@ A reversal that exceeds the attempt's amount, or has an unknown reference, is lo
 | `resolve_payment_exception` | `POST /v1/payments/exceptions/{exceptionId}/resolve` | `PAYMENT_MANAGE` |
 
 - **Items** of `PaymentReconciliation`: `pk` `EXCEPTION#<id>`, `sk` `META`, `gsi1pk` `EXCEPTION#OPEN` or `EXCEPTION#RESOLVED`, `gsi1sk` the creation time. The ID is a hash of type, tour, order and subject, so a case is raised once. `exception_op` writes it in the caller's transaction, `raise_exception` on its own; a case without a tour has no `tourId` or `orderId`.
-- **List:** one status at a time, newest first. Callers with `PAYMENT_RECONCILE` also see the unmatched bank lines (`gsi1pk` `BANK_LINE#UNMATCHED`) as `BANK_LINE_UNMATCHED`; they are not copied into exceptions and are left out when `tourId` is given.
+- **List:** one status at a time, newest first. Callers with `PAYMENT_RECONCILE` also see the bank lines without a match (`gsi1pk` `BANK_LINE#UNMATCHED` and `BANK_LINE#SUGGESTED`) as `BANK_LINE_UNMATCHED`; they are not copied into exceptions and are left out when `tourId` is given.
 - **Resolve:** stores the note, the time and the staff `sub`, writes an audit line and moves no money.
 
 ## Status poller and settlements
@@ -592,6 +592,71 @@ flowchart TD
 | `list_settlements` | `GET /v1/payments/settlements` | `PAYMENT_RECONCILE` |
 | `get_settlement` | `GET /v1/payments/settlements/{settlementId}` | `PAYMENT_RECONCILE` |
 
+## Bank statement reconciliation
+
+`PaymentsMgmtApi`, all `PAYMENT_RECONCILE`. An organizer uploads the bank's CSV; its lines are matched to gateway settlements, offline bank transfers and refunds made outside the gateway. Nothing here moves money or changes an order.
+
+| Handler (`src/functions/payments/`) | Route or trigger | Module (`foundation/`) |
+|---|---|---|
+| `list_bank_formats`, `put_bank_format` | `GET /v1/payments/bank-formats`, `PUT …/{formatId}` | `bank_formats` |
+| `presign_bank_upload`, `list_bank_uploads`, `get_bank_upload` | `POST`/`GET /v1/payments/bank-uploads`, `GET …/{uploadId}` | `bank_uploads` |
+| `process_bank_upload` | `Object Created` of `bank-uploads/*.csv` (EventBridge) | `bank_uploads`, `bank_csv`, `bank_matching` |
+| `process_bank_upload_failure` | Failure destination of the processor | `bank_uploads` |
+| `list_bank_lines` | `GET /v1/payments/bank-lines` | `bank_lines` |
+| `match_bank_line`, `unmatch_bank_line`, `ignore_bank_line` | `POST /v1/payments/bank-lines/{lineId}/match`, `/unmatch`, `/ignore` | `bank_lines` |
+| `get_reconciliation_report` | `GET /v1/payments/reconciliation/report` | `bank_report` |
+
+`bank_targets` holds what a line can be matched to and its claim.
+
+```mermaid
+flowchart TD
+    A[POST bank-uploads<br/>formatId, fileName, sha256] --> B{FILEHASH# exists?}
+    B -- yes --> R1[409 BANK_FILE_DUPLICATE]
+    B -- no --> C[UPLOAD META PENDING<br/>and presigned PUT]
+    C --> D[app PUTs bank-uploads/uploadId.csv]
+    D --> E[Object Created:<br/>PENDING to PROCESSING]
+    E --> F[parse with the format]
+    F --> G{every row valid?}
+    G -- no --> R2[REJECTED with row errors<br/>nothing applied]
+    G -- yes --> H[skip lines whose LINEHASH# exists]
+    H --> I[match by reference,<br/>then suggest by amount and date]
+    I --> J[each line, its hash and its claims<br/>in one transaction]
+    J --> K[FILEHASH#, COMPLETED with counts]
+    K --> N[notify BANK_UPLOAD_PROCESSED]
+    E -. timeout or crash .-> X[failure destination: FAILED]
+```
+
+**Items of `PaymentReconciliation`**
+
+| `pk` / `sk` | Content and index |
+|---|---|
+| `UPLOAD#<uploadId>` / `META` | Status, format, counts, row errors (first 200); `gsi1pk` `UPLOAD#<status>` |
+| `UPLOAD#<uploadId>` / `LINE#<n>` | One line with `matchStatus`, `matchedTo`, `suggestions`, `history`, `version`; `gsi1pk` `BANK_LINE#<status>`, `gsi1sk` `<date>#<lineId>` |
+| `FILEHASH#<sha256>`, `LINEHASH#<sha256>` / `META` | A file and a line already imported |
+| `EXPECTED#OFFLINE_ATTEMPT#<attemptId>`, `EXPECTED#REFUND#<refundId>` / `META` | Amount, date and reference of a bank transfer or outside refund; `gsi1pk` `EXPECTED#OPEN` or `EXPECTED#MATCHED` |
+
+`EXPECTED#` items are written in the transaction that records the offline bank transfer or the outside refund, so matching reads no tour table and works after a tour is archived. Cash has none.
+
+**Parsing.** UTF-8 (with or without a BOM). Header names are matched ignoring case, extra columns are allowed, and blank rows are skipped. `row` counts from the line after the header. A row needs a debit or a credit, not both. Amounts go through `Decimal` to paise; thousands separators are accepted only in their places (Western or Indian), so `1,5` is rejected rather than read as 15. Descriptions are at most 500 characters.
+
+**Repeats.** The line hash covers date, debit, credit, description (spaces collapsed) and the number of the occurrence in its file: two equal rows of one statement are both kept, and the same rows in a later statement are skipped. The file hash is of the content read and is stored when an upload completes, so a rejected or failed file can be uploaded again. A run that stops part way leaves whole lines, and the next upload imports the rest.
+
+**Matching.** All reference matches are made before any suggestion. A reference counts when it has at least 6 characters and is an extracted reference or a whole word of the description.
+
+| Line | Rule, in order | Result |
+|---|---|---|
+| Credit | Settlement UTR or ID named, net equal, dates within 3 days | `MATCHED` |
+| Credit | Offline transfer references named, their amounts adding up to the line (at most 50) | `MATCHED` |
+| Debit | Outside refund references named, amounts adding up to the line | `MATCHED` |
+| Either | Same amount within 3 days: settlement or offline transfer (credit), outside refund (debit), at most 10 | `SUGGESTED` |
+| Either | Otherwise | `UNMATCHED` |
+
+- **One line per target:** a claim is a conditional write on the settlement's `META` or the `EXPECTED#` item. When a target is taken while a line is being written, the line is stored `UNMATCHED`.
+- **Settlements** show `bankMatchStatus` `SUGGESTED` while a line suggests them and `MATCHED` once claimed; ignoring the line or matching it elsewhere returns them to `UNMATCHED`.
+- **Manual:** `match` (status `MANUAL`) accepts different amounts, which the report shows as short or excess; `unmatch` releases the claims; `ignore` needs a reason. Each change is conditional on the line's `version`, kept in its `history` and written as an audit line.
+- **Report:** lines by transaction date. `SUGGESTED` counts as unmatched, `MANUAL` as matched. CSV cells that a spreadsheet would run are escaped.
+- **Processor:** 900-second timeout, no retries. The upload URL does not limit the size, so the processor rejects a larger object before reading it.
+
 ## Activity payment flow
 
 ```mermaid
@@ -623,7 +688,6 @@ If the callback does not arrive, the [status poller](#status-poller) queries the
 
 | Section | Phase |
 |---|---|
-| Bank statement reconciliation (with flowchart) | B11 |
 | Security and operations | B14 |
 
 ## Open points for the contract review
@@ -646,3 +710,5 @@ The app plans (rider and management) still need to be checked against these; the
 | 12 | A gateway refund whose provider call fails | `201` with the refund `FAILED` (not `502`), so a repeat of the request does not ask the provider again |
 | 13 | The requirements set the poll limit for attempts only | A refund still `PENDING` at the limit stays `PENDING`, is no longer polled and is raised as `UNKNOWN_ATTEMPT` |
 | 14 | A session that is over while the provider still says `PENDING` | The attempt is `EXPIRED` and the order reopened; it becomes `UNKNOWN` if there is still no final answer at the limit |
+| 15 | The plan and HLD skip a line that was already imported, without saying how equal rows of one statement are told apart | Both are kept; they are skipped only when a later statement repeats them |
+| 16 | A reference short enough to appear by chance (a receipt number such as `42`) | References under 6 characters are never matched automatically |

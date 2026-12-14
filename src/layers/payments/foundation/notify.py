@@ -16,6 +16,7 @@ PAYMENT_FAILED = "PAYMENT_FAILED"
 PAYMENT_REVERSED = "PAYMENT_REVERSED"
 REFUND_PROCESSED = "REFUND_PROCESSED"
 REFUND_FAILED = "REFUND_FAILED"
+BANK_UPLOAD_PROCESSED = "BANK_UPLOAD_PROCESSED"
 
 Record = Dict[str, Any]
 
@@ -81,3 +82,9 @@ def refund_failed(order: Record, refund: Record) -> None:
     """A gateway refund did not go through; administrators can retry it."""
     amount = int(refund["amountPaise"])
     _send(REFUND_FAILED, order, amount, refundAmount=_rupees(amount))
+
+
+def bank_upload_processed(upload_id: str) -> None:
+    """A bank statement was matched; it belongs to no tour."""
+    # ``notify`` never raises.
+    notify(BANK_UPLOAD_PROCESSED, context={"uploadId": upload_id}, actor="SYSTEM")

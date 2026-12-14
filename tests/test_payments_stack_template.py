@@ -126,6 +126,7 @@ def test_routes_are_on_the_payment_apis():
         for resource in PAYMENTS["Resources"].values()
         if resource["Type"] == "AWS::Serverless::Function"
         for event in resource["Properties"].get("Events", {}).values()
+        if event["Type"] == "HttpApi"
     }
     assert routes == {
         ("PaymentsRiderApi", "GET", "/v1/payments/config"),
@@ -172,6 +173,16 @@ def test_routes_are_on_the_payment_apis():
         ("PaymentsMgmtApi", "POST", "/v1/payments/exceptions/{exceptionId}/resolve"),
         ("PaymentsMgmtApi", "GET", "/v1/payments/settlements"),
         ("PaymentsMgmtApi", "GET", "/v1/payments/settlements/{settlementId}"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/bank-formats"),
+        ("PaymentsMgmtApi", "PUT", "/v1/payments/bank-formats/{formatId}"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/bank-uploads"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/bank-uploads"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/bank-uploads/{uploadId}"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/bank-lines"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/bank-lines/{lineId}/match"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/bank-lines/{lineId}/unmatch"),
+        ("PaymentsMgmtApi", "POST", "/v1/payments/bank-lines/{lineId}/ignore"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/reconciliation/report"),
     }
 
 
@@ -184,12 +195,24 @@ NOTIFYING = {
     "CreatePaymentRefundFunction",
     "RetryPaymentRefundFunction",
     "PaymentStatusPollerFunction",
+    "ProcessBankUploadFunction",
+}
+
+
+# Functions that read or write the bank CSV formats.
+BANK_FORMATS = {
+    "ListBankFormatsFunction",
+    "PutBankFormatFunction",
+    "PresignBankUploadFunction",
+    "ProcessBankUploadFunction",
 }
 
 
 def test_app_config_access_is_limited_to_the_payment_items():
     for name, resource in PAYMENTS["Resources"].items():
         allowed = [["PAYMENT"]] + ([["NOTIFICATION"]] if name in NOTIFYING else [])
+        if name in BANK_FORMATS:
+            allowed.append(["BANK_CSV_FORMAT"])
         for policy in resource.get("Properties", {}).get("Policies", []):
             for statement in _policy_statements(policy):
                 if "AppConfigTableName" in str(statement["Resource"]):
@@ -244,3 +267,22 @@ def test_the_scheduler_may_only_invoke_the_two_jobs():
         "rate(1 minute)": "PaymentStatusPollerFunction.Arn",
         "rate(1 hour)": "PaymentSettlementFetchFunction.Arn",
     }
+
+
+def test_only_the_bank_processor_reads_uploads_and_only_the_presigner_writes_them():
+    access = {}
+    for name, resource in PAYMENTS["Resources"].items():
+        for policy in resource.get("Properties", {}).get("Policies", []):
+            for statement in _policy_statements(policy):
+                if "/bank-uploads/*" in str(statement["Resource"]):
+                    access[name] = statement["Action"]
+    assert access == {
+        "PresignBankUploadFunction": "s3:PutObject",
+        "ProcessBankUploadFunction": "s3:GetObject",
+    }
+    processor = PAYMENTS["Resources"]["ProcessBankUploadFunction"]["Properties"]
+    config = processor["EventInvokeConfig"]
+    assert config["MaximumRetryAttempts"] == 0
+    assert config["DestinationConfig"]["OnFailure"]["Destination"] == (
+        "ProcessBankUploadFailureFunction.Arn"
+    )

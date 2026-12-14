@@ -22,6 +22,7 @@ from validation import (
 )
 
 from foundation import exceptions, paging, records, views
+from foundation.csv_format import cell, rupees
 from foundation.errors import PaymentError
 from foundation.models import AttemptStatus, OrderPurpose, OrderStatus
 
@@ -51,8 +52,6 @@ CSV_COLUMNS = (
     "channel",
     "utr",
 )
-# A spreadsheet runs a cell that starts with one of these as a formula.
-_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 _AMOUNTS = (
     "collectedPaise",
     "pendingPaise",
@@ -280,16 +279,6 @@ def summary(tour_id: str) -> Dict[str, Any]:
     }
 
 
-def _cell(value: Any) -> str:
-    text = "" if value is None else str(value)
-    return f"'{text}" if text.startswith(_FORMULA_STARTS) else text
-
-
-def _rupees(paise: Any) -> str:
-    amount = int(paise or 0)
-    return f"{amount // 100}.{amount % 100:02d}"
-
-
 def export_csv(tour_id: str, filters: Dict[str, str]) -> str:
     """The matching orders as CSV, newest first, amounts in rupees."""
     records.require_tour(tour_id)
@@ -304,12 +293,12 @@ def export_csv(tour_id: str, filters: Dict[str, str]) -> str:
         row = {
             **view,
             "participantName": names.get(view["profileId"], ""),
-            "amount": _rupees(view["amountPaise"]),
+            "amount": rupees(view["amountPaise"]),
             "status": view["displayStatus"],
-            "paid": _rupees(view["paidPaise"]),
-            "refunded": _rupees(view["refundedPaise"]),
+            "paid": rupees(view["paidPaise"]),
+            "refunded": rupees(view["refundedPaise"]),
             "channel": attempt.get("channel"),
             "utr": attempt.get("utr"),
         }
-        writer.writerow([_cell(row.get(column)) for column in CSV_COLUMNS])
+        writer.writerow([cell(row.get(column)) for column in CSV_COLUMNS])
     return buffer.getvalue()

@@ -16,8 +16,22 @@ import event_schedule
 from logger import get_logger
 from models import utc_now_iso
 
-from foundation import exceptions, lookup, notify, records, store, timeline
-from foundation.models import AttemptStatus, OrderFlag, OrderPurpose, OrderStatus
+from foundation import (
+    bank_targets,
+    exceptions,
+    lookup,
+    notify,
+    records,
+    store,
+    timeline,
+)
+from foundation.models import (
+    AttemptStatus,
+    OfflineMethod,
+    OrderFlag,
+    OrderPurpose,
+    OrderStatus,
+)
 from integration.models import GatewayPaymentEvent, GatewayPaymentStatus
 
 logger = get_logger(__name__)
@@ -342,6 +356,9 @@ def apply_offline_payment(order: Record, attempt: Record, actor: str) -> bool:
     references = []
     if attempt.get("utr"):
         references.append(lookup.utr_op(attempt["utr"], tour_id, order_id, attempt_id))
+    # A bank statement line can later confirm a transfer.
+    if attempt["offlineMethod"] == OfflineMethod.BANK_TRANSFER.value:
+        references.append(bank_targets.offline_op(tour_id, attempt))
 
     written = store.try_commit(
         [

@@ -103,7 +103,7 @@ def _records(world):
 
 def _cases(world):
     found = world.Table("o-reconciliation").scan()["Items"]
-    return sorted(item["type"] for item in found)
+    return sorted(item["type"] for item in found if item["pk"].startswith("EXCEPTION#"))
 
 
 def _watches(world):

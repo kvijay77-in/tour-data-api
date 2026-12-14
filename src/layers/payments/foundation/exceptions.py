@@ -48,8 +48,9 @@ TYPES = (
 
 OPEN = "OPEN"
 RESOLVED = "RESOLVED"
-# ``TypeStatusIndex`` key of the bank statement lines that have no match.
+# ``TypeStatusIndex`` keys of the bank statement lines that have no match yet.
 UNMATCHED_BANK_LINES = "BANK_LINE#UNMATCHED"
+OPEN_BANK_LINES = (UNMATCHED_BANK_LINES, "BANK_LINE#SUGGESTED")
 MAX_NOTE_LENGTH = 500
 
 _FIELDS = (
@@ -213,7 +214,8 @@ def list_exceptions(
         and filters["status"] == OPEN
         and "tourId" not in filters
     ):
-        found += map(_bank_line_view, _by_status(UNMATCHED_BANK_LINES))
+        for partition in OPEN_BANK_LINES:
+            found += map(_bank_line_view, _by_status(partition))
 
     # Sorted and paged by one key, which bank lines carry under their own name.
     keyed = [

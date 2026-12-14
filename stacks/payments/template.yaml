@@ -945,7 +945,7 @@ Resources:
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys: ['IDEM#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*', 'SETTLEWAIT#*']
-            # Exceptions raised by a payment.
+            # Exceptions raised by a payment, and a bank transfer to be matched.
             - Effect: Allow
               Action: dynamodb:PutItem
               Resource: !GetAtt PaymentReconciliationTable.Arn
@@ -1201,7 +1201,7 @@ Resources:
               Condition:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys: ['IDEM#*', 'PREFUND#*', 'WATCH#*', 'MOCK#*', 'MOCKREFUND#*']
-            # Failed refunds.
+            # Failed refunds, and a refund made outside the gateway to be matched.
             - Effect: Allow
               Action: dynamodb:PutItem
               Resource: !GetAtt PaymentReconciliationTable.Arn
@@ -1310,7 +1310,7 @@ Resources:
               Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: ['EXCEPTION#OPEN', 'EXCEPTION#RESOLVED', 'BANK_LINE#UNMATCHED']
+                  dynamodb:LeadingKeys: ['EXCEPTION#OPEN', 'EXCEPTION#RESOLVED', 'BANK_LINE#UNMATCHED', 'BANK_LINE#SUGGESTED']
       Events:
         HttpApi:
           Type: HttpApi
@@ -1689,6 +1689,393 @@ Resources:
             ApiId: !Ref PaymentsMgmtApi
             Path: /v1/payments/settlements/{settlementId}
             Method: GET
+
+  # Management: bank statement reconciliation.
+
+  ListBankFormatsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: list_bank_formats.lambda_handler
+      Description: List the bank CSV formats
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [BANK_CSV_FORMAT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-formats
+            Method: GET
+
+  PutBankFormatFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: put_bank_format.lambda_handler
+      Description: Create or replace a bank CSV format
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [BANK_CSV_FORMAT]
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-formats/{formatId}
+            Method: PUT
+
+  PresignBankUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: presign_bank_upload.lambda_handler
+      Description: Get an upload URL for a bank statement
+      Environment:
+        Variables:
+          PAYMENTS_DATA_BUCKET: !Ref PaymentsDataBucket
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [BANK_CSV_FORMAT]
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*', 'FILEHASH#*']
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub '${PaymentsDataBucket.Arn}/bank-uploads/*'
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-uploads
+            Method: POST
+
+  ListBankUploadsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: list_bank_uploads.lambda_handler
+      Description: List bank statement uploads
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['UPLOAD#PENDING', 'UPLOAD#PROCESSING', 'UPLOAD#COMPLETED', 'UPLOAD#REJECTED', 'UPLOAD#FAILED']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-uploads
+            Method: GET
+
+  GetBankUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_bank_upload.lambda_handler
+      Description: Get a bank statement upload with its row errors
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-uploads/{uploadId}
+            Method: GET
+
+  ListBankLinesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: list_bank_lines.lambda_handler
+      Description: List bank statement lines
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['BANK_LINE#MATCHED', 'BANK_LINE#SUGGESTED', 'BANK_LINE#UNMATCHED', 'BANK_LINE#IGNORED', 'BANK_LINE#MANUAL']
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-lines
+            Method: GET
+
+  MatchBankLineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: match_bank_line.lambda_handler
+      Description: Match a bank line by hand
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # The line.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
+            # What it is matched to, or suggests.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#*', 'EXPECTED#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-lines/{lineId}/match
+            Method: POST
+
+  UnmatchBankLineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: unmatch_bank_line.lambda_handler
+      Description: Undo the match of a bank line
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # The line.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
+            # What it is matched to, or suggests.
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#*', 'EXPECTED#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-lines/{lineId}/unmatch
+            Method: POST
+
+  IgnoreBankLineFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: ignore_bank_line.lambda_handler
+      Description: Ignore a bank line with a reason
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # The line.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
+            # What it is matched to, or suggests.
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/bank-lines/{lineId}/ignore
+            Method: POST
+
+  GetReconciliationReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_reconciliation_report.lambda_handler
+      Description: Get the reconciliation report
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['BANK_LINE#MATCHED', 'BANK_LINE#SUGGESTED', 'BANK_LINE#UNMATCHED', 'BANK_LINE#IGNORED', 'BANK_LINE#MANUAL']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/reconciliation/report
+            Method: GET
+
+  ProcessBankUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: process_bank_upload.lambda_handler
+      Description: Validate and match an uploaded bank statement
+      # A large statement is written line by line.
+      Timeout: 900
+      Environment:
+        Variables:
+          PAYMENTS_DATA_BUCKET: !Ref PaymentsDataBucket
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [BANK_CSV_FORMAT]
+            # The upload, its lines and hashes, and what they are matched to.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:BatchGetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*', 'LINEHASH#*', 'FILEHASH#*', 'SETTLEMENT#*', 'EXPECTED#*']
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#UNMATCHED', 'SETTLEMENT#SUGGESTED', 'EXPECTED#OPEN']
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${PaymentsDataBucket.Arn}/bank-uploads/*'
+            # The notification of a processed upload.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+      Events:
+        BankStatementUploaded:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - aws.s3
+              detail-type:
+                - Object Created
+              detail:
+                bucket:
+                  name:
+                    - !Ref PaymentsDataBucket
+                object:
+                  key:
+                    - wildcard: 'bank-uploads/*.csv'
+      # Failures are recorded on the upload by the OnFailure destination.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        DestinationConfig:
+          OnFailure:
+            Type: Lambda
+            Destination: !GetAtt ProcessBankUploadFailureFunction.Arn
+
+  ProcessBankUploadFailureFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: process_bank_upload_failure.lambda_handler
+      Description: Record a bank upload processor timeout or crash
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['UPLOAD#*']
 
   # Mock gateway only: drives a test payment (dev and test).
 
