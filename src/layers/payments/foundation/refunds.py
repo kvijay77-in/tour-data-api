@@ -18,6 +18,7 @@ from foundation import (
     bank_targets,
     exceptions,
     lookup,
+    metrics,
     notify,
     records,
     settings,
@@ -258,6 +259,7 @@ def _finish(
     if succeeded:
         notify.refund_processed(order, refund)
     else:
+        metrics.count(metrics.REFUND_FAILURE)
         notify.refund_failed(order, refund)
     return True
 

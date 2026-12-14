@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from foundation import records, refunds, reversals
+from foundation import metrics, records, refunds, reversals
 from foundation.event_bridge import Outcome
 from gateway.mock import state
 from gateway.mock.adapter import Adapter
@@ -187,6 +187,21 @@ def test_a_failed_refund_is_raised_and_retried(bridge, monkeypatch, sent):
     assert _resolve(bridge, order_id, monkeypatch) == Outcome.APPLIED
     assert _cases(bridge) == ["REFUND_FAILED", "REFUND_FAILED"]
     assert _order(bridge, order_id)["refundedPaise"] == 0
+
+
+def test_each_failed_refund_is_counted_for_the_alarm(bridge, monkeypatch):
+    counted = []
+    monkeypatch.setattr(metrics, "count", lambda name, value=1: counted.append(name))
+    order_id = _paid(bridge)
+    _provider(bridge, order_id, refundFails=True)
+    _refund(order_id)
+    failed = _result(bridge, order_id, monkeypatch)
+
+    refunds.apply_refund_event("mock", failed)
+    # A repeat of the same answer changes nothing and is not counted again.
+    refunds.apply_refund_event("mock", failed)
+
+    assert counted == [metrics.REFUND_FAILURE]
 
 
 def test_a_success_after_a_failure_is_recorded(bridge, monkeypatch):

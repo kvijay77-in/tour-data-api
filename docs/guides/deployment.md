@@ -150,6 +150,18 @@ To prepare for payments:
 
 The stack output `PaymentCallbackEndpoint` is the base URL a gateway provider posts to (`/v1/payments/callbacks/{provider}`); enter it in the provider's dashboard when a real provider is added. The callback function reserves 10 concurrent executions per environment, and AWS refuses the deployment when that would leave the account less than its minimum of unreserved concurrency. Check *Lambda > Account settings* in a new account.
 
+```mermaid
+flowchart LR
+    A[deploy-access stack<br/>up to date] --> B[make deploy-env<br/>main stack + PaymentsStack]
+    B --> C[seeds: AppConfig,<br/>notification rules, mock secret]
+    C --> D[re-provision tours]
+    D --> E[switch payments on]
+    B -. real provider only .-> F[credentials access stack<br/>and administrator guide]
+    F --> E
+```
+
+For a real provider, deploy the [credentials access stack](aws-deploy-access-setup.md#step-9-payment-credentials-access) and give the Administrator the [Payment gateway credentials](payments-gateway-credentials.md) guide. `PaymentsStack` also creates seven CloudWatch [alarms](../design/payments.md#security-and-operations). Like the other alarms of the platform, they have no notification action, so check them in CloudWatch.
+
 ---
 
 ## Environments Explained
@@ -328,6 +340,7 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 | S3 Buckets | 3 | Private rider photos, tour artifacts/uploads, and payment statements/reports |
 | EventBridge Scheduler schedules | 2 | Payment status poller (every minute) and settlement fetch (every hour), created by `PaymentsStack` |
 | SQS Queue (DLQ) | 1 | Push sender event-source failure destination |
+| CloudWatch alarms (payments) | 7 | Callback, poller, refund, settlement and bank upload failures, created by `PaymentsStack` |
 | SSM Parameters | 10 | Public app connection values under `/tour-data-api/<env>/mgmt/` and `/rider/` ([Client app configuration](../design/client-configuration.md)) |
 | IAM Roles | Multiple | Security permissions per function |
 | CloudWatch Log Groups | Multiple | Monitoring and debugging logs |

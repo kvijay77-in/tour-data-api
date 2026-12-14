@@ -5,7 +5,7 @@ _Last updated: 2026-12-14_
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes), the [exceptions list](#exceptions), the [status poller and settlements](#status-poller-and-settlements) and [bank statement reconciliation](#bank-statement-reconciliation). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes), the [exceptions list](#exceptions), the [status poller and settlements](#status-poller-and-settlements), [bank statement reconciliation](#bank-statement-reconciliation), and [security and operations](#security-and-operations).
 
 ## Modules and deployment
 
@@ -741,11 +741,33 @@ sequenceDiagram
 
 If the callback does not arrive, the [status poller](#status-poller) queries the provider and applies the result through the same functions.
 
-## Still to be written
+## Security and operations
 
-| Section | Phase |
-|---|---|
-| Security and operations | B14 |
+### Access
+
+- `PaymentCallbackApi` is the only public API. It is throttled, its function has reserved concurrency 10, bodies over 64 KB are refused, and the provider's signature is checked before the body has any effect.
+- Every function has its own role, limited to the tables, keys, parameters and S3 prefixes it uses.
+- Gateway credentials are SSM SecureString parameters under `/<env>/payments/<provider>/`. An Administrator stores them with a policy that cannot read them back ([administrator guide](../guides/payments-gateway-credentials.md)).
+
+### Logging
+
+Payment functions use Lambda's JSON log format: one object per line with `timestamp`, `level`, `logger`, `requestId` and `message`. In the message, identifiers and normalised codes are written as `name=value`. VPAs, signatures, secrets, headers and bodies are never logged; `tests/test_payments_logging.py` checks every log call in the payment layer and functions. The common logger leaves JSON output to the Lambda runtime, so a line is not repeated as plain text.
+
+### Alarms
+
+All are in `PaymentsStack`. Like the other alarms of the platform they have no notification action. Custom metrics are in the namespace `tour-data-api/Payments` with the dimension `Stack`, written as embedded metric format log lines, so they need no permission or log filter.
+
+| Alarm | Fires when | First check |
+|---|---|---|
+| `PaymentCallbackSignatureAlarm` | A callback is rejected for its signature | The provider's callback secret and `callback-secret`; unexpected callers |
+| `PaymentCallbackApiErrorsAlarm` | The callback API answers `5xx` | `PaymentCallbackFunction` logs; the provider sends the callback again |
+| `PaymentsPendingBacklogAlarm` | An attempt has had no final answer for over 30 minutes | Poller logs and the provider's status |
+| `PaymentsUnknownAttemptsAlarm` | An `UNKNOWN_ATTEMPT` exception is open | Resolve it in the [exceptions list](#exceptions) |
+| `PaymentRefundFailureAlarm` | A gateway refund fails | The `REFUND_FAILED` exception; retry the refund |
+| `PaymentSettlementFetchErrorsAlarm` | The settlement fetch fails | Its logs; the next hour tries again |
+| `BankUploadProcessorErrorsAlarm` | The bank upload processor crashes or times out (a rejected file is not an error) | Its logs; the upload is marked `FAILED` |
+
+The two poller alarms keep their state between cycles, because their metrics are written only when the poller runs. If the poller itself keeps failing, these two receive no data and no other alarm reports it.
 
 ## Open points for the contract review
 

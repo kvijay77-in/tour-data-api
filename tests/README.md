@@ -81,14 +81,14 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_self_service_policy.py` | Ride self-service precedence and the event gate model (including staff-only effects) |
 | `test_self_service_routes.py` | SAM route and API assignment checks |
 | `test_payments_layer_packaging.py` | No dependency or Lambda runtime package collides with `foundation`, `integration` or `gateway`; the common layer does not import them |
-| `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit |
+| `test_payments_stack_template.py` | Payments nested stack: function policy and tag rules, mock condition, parameter wiring, payment mode rules, API routes, `AppConfig` partition limit, alarms, JSON log format, credentials access policy |
 | `test_payments_settings.py` | Payment settings, switch and cache, merchant validation, credential status, per-tour enable, and their APIs |
 | `test_payments_orders.py` | Rider orders and attempts: order rules, guard and lock, idempotency, rate limit, attempt reuse and replacement, gateway failures, listing and ownership |
 | `test_payments_callbacks.py` | Callback endpoint: body limit, provider and signature checks, base64 bodies, replays, retry on write failure, mock outcomes end to end |
 | `test_payments_event_bridge.py` | Completion bridge: record and applicant status in one transaction, duplicates, overpayments, late and unapplied cases, failures, concurrent changes, notifications |
 | `test_payments_offline_requests.py` | Offline payments (record rules, late flag, online attempt in progress, idempotency) and payment requests (validation, repeats, expiry watch, cancel) |
 | `test_payments_mgmt_reads.py` | Management summary, order list filters, search and paging, order details and CSV export |
-| `test_payments_refunds.py` | Gateway and outside refunds (amount and mode rules, failure, retry, concurrency, idempotency), bank reversals and disputes |
+| `test_payments_refunds.py` | Gateway and outside refunds (amount and mode rules, failure, retry, concurrency, idempotency, failure metric), bank reversals and disputes |
 | `test_payments_poller.py` | Status poller: lock and interval, backoff, lost callbacks, refunds, poll limit, session and request expiry, metrics |
 | `test_payments_settlements.py` | Daily settlement fetch, line matching and mock fees, unknown, mismatched and missing cases, reads |
 | `test_payments_exceptions.py` | Exceptions raised once, listed with unmatched bank lines by permission, filtered, paged and resolved |
@@ -96,6 +96,7 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_bank_upload.py` | Bank CSV formats, parsing and whole-file rejection, duplicate files and lines, match rules, match/unmatch/ignore, report totals and CSV escaping |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |
+| `test_payments_logging.py` | No VPA, signature or secret field in a payment log call; the logger adds no handler in Lambda's JSON format |
 | `test_payments_integration.py` | Adapter registry and prod refusal, secret cache and rotation, callback signature checks, normalised models |
 | `test_seed_payment_secrets.py` | Mock gateway secret: created once, never printed, refused for prod |
 

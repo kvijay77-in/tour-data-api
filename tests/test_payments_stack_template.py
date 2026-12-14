@@ -6,6 +6,8 @@ import pytest
 import yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
+from foundation import metrics
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -318,3 +320,77 @@ def test_the_archive_may_tag_payment_exports_for_their_retention():
     ]
     assert rule["TagFilters"] == [{"Key": "retention", "Value": "payments-8y"}]
     assert rule["ExpirationInDays"] == 2922
+
+
+def _alarms():
+    return {
+        name: resource["Properties"]
+        for name, resource in PAYMENTS["Resources"].items()
+        if resource["Type"] == "AWS::CloudWatch::Alarm"
+    }
+
+
+def test_the_payment_failures_raise_alarms():
+    watched = {
+        name: (alarm["Namespace"], alarm["MetricName"], alarm["Dimensions"][0]["Value"])
+        for name, alarm in _alarms().items()
+    }
+    custom, parent = "tour-data-api/Payments", "ParentStackName"
+    assert watched == {
+        "PaymentCallbackSignatureAlarm": (
+            custom,
+            metrics.CALLBACK_SIGNATURE_FAILURE,
+            parent,
+        ),
+        "PaymentCallbackApiErrorsAlarm": (
+            "AWS/ApiGateway",
+            "5xx",
+            "PaymentCallbackApi",
+        ),
+        "PaymentsPendingBacklogAlarm": (custom, metrics.PENDING_OLDER_THAN_30M, parent),
+        "PaymentsUnknownAttemptsAlarm": (custom, metrics.UNKNOWN_ATTEMPTS, parent),
+        "PaymentRefundFailureAlarm": (custom, metrics.REFUND_FAILURE, parent),
+        "PaymentSettlementFetchErrorsAlarm": (
+            "AWS/Lambda",
+            "Errors",
+            "PaymentSettlementFetchFunction",
+        ),
+        "BankUploadProcessorErrorsAlarm": (
+            "AWS/Lambda",
+            "Errors",
+            "ProcessBankUploadFunction",
+        ),
+    }
+    for name, alarm in _alarms().items():
+        assert {"Key": "feature", "Value": "payments"} in alarm["Tags"], name
+
+
+def test_payment_functions_log_json():
+    assert PAYMENTS["Globals"]["Function"]["LoggingConfig"] == {"LogFormat": "JSON"}
+
+
+def test_the_credentials_policy_can_write_but_not_read():
+    template = _load("cloudformation/payments-credentials-access.yaml")
+    policy = template["Resources"]["PaymentsCredentialsPolicy"]["Properties"]
+    statements = policy["PolicyDocument"]["Statement"]
+    actions = {}
+    for statement in statements:
+        assert statement["Effect"] == "Allow"
+        found = statement["Action"]
+        for action in [found] if isinstance(found, str) else found:
+            actions[action] = statement
+    assert set(actions) == {
+        "ssm:PutParameter",
+        "ssm:AddTagsToResource",
+        "ssm:ListTagsForResource",
+        "ssm:DescribeParameters",
+        "kms:Encrypt",
+        "kms:GenerateDataKey",
+    }
+    assert actions["ssm:PutParameter"]["Resource"].endswith(
+        "parameter/${Environment}/payments/*"
+    )
+    assert set(actions["kms:Encrypt"]["Condition"]) == {
+        "StringEquals",
+        "ForAnyValue:StringEquals",
+    }

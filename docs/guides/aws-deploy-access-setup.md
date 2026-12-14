@@ -1,5 +1,5 @@
 # AWS Deploy Access Setup
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 [← Back to README](../README.md)
 
@@ -17,6 +17,7 @@ This guide is the **manual, one-time setup** of the AWS side of deployment: who 
 - [Step 6: First deployment](#step-6-first-deployment)
 - [Step 7: Retire the old access](#step-7-retire-the-old-access)
 - [Step 8: Client app config read access](#step-8-client-app-config-read-access)
+- [Step 9: Payment credentials access](#step-9-payment-credentials-access)
 - [Verification](#verification)
 - [What the deploy roles can and cannot do](#what-the-deploy-roles-can-and-cannot-do)
 - [Keeping the policies in sync](#keeping-the-policies-in-sync)
@@ -283,6 +284,32 @@ The trusted branches follow from `Environment` and cannot be overridden. The dev
    ```
 
 4. **Hand over the role ARNs** (`ConfigReadRoleArn` output) to the app teams. Each app repository stores the dev and prod ARNs as its own GitHub Actions secrets. The GitHub OIDC provider from Step 2 is shared, so the app repositories need no other AWS setup for this.
+
+---
+
+## Step 9: Payment credentials access
+
+Needed only when an Administrator has to store payment provider credentials ([Payment gateway credentials](payments-gateway-credentials.md)). The mock gateway of dev and test needs none. [`cloudformation/payments-credentials-access.yaml`](../../cloudformation/payments-credentials-access.yaml) is one stack per environment, deployed with administrator credentials in that environment's account and region:
+
+```bash
+aws cloudformation deploy \
+  --region ap-south-1 \
+  --template-file cloudformation/payments-credentials-access.yaml \
+  --stack-name tour-data-api-payments-credentials-access-prod \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides Environment=prod \
+  --tags Project=tour-data-api Environment=prod ManagedBy=CloudFormation feature=payments
+```
+
+It creates the managed policy `tour-data-api-<env>-payments-credentials` (output `PaymentsCredentialsPolicyArn`). Attach it to the Administrator's sign-in: to their IAM user or role, or as a customer managed policy of their IAM Identity Center permission set.
+
+| Allowed | Scope |
+|---|---|
+| Create, replace and tag parameters, list their tags | `/<env>/payments/*` |
+| List parameter names and metadata (`ssm:DescribeParameters`) | All parameters of the account and region: IAM cannot limit this action to a path |
+| Encrypt with `alias/aws/ssm` | Only through SSM |
+
+It grants no `ssm:GetParameter` and no `kms:Decrypt`, so stored values cannot be read back. It only adds permissions: a sign-in that already has wider rights (such as `AdministratorAccess` or `ReadOnlyAccess`) keeps them. It also cannot delete parameters.
 
 ---
 

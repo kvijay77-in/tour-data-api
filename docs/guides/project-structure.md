@@ -1,5 +1,5 @@
 # Project structure
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 The main source folders and application entry points are:
 
@@ -13,7 +13,8 @@ tour-data-api/
 ├── cloudformation/
 │   ├── consumer-read-access.yaml
 │   ├── deploy-access.yaml
-│   └── github-oidc.yaml
+│   ├── github-oidc.yaml
+│   └── payments-credentials-access.yaml
 ├── docs/
 │   ├── design/
 │   ├── guides/
@@ -62,7 +63,7 @@ tour-data-api/
 - `src/layers/payments/` holds the payment modules: `foundation` (business logic), `integration` (provider-independent gateway interface) and `gateway` (one sub-package per provider). They are top-level imports at runtime. Payment code may import `common`; `common` never imports payment code.
 - `src/functions/payments/` holds the payment Lambda handlers (one per endpoint or job).
 - `stacks/` holds nested stack templates. `stacks/payments/template.yaml` is deployed by the `PaymentsStack` resource in `template.yaml`, never on its own.
-- `cloudformation/` holds the manually deployed AWS access stacks (not part of the SAM application): `github-oidc.yaml` (GitHub OIDC provider) and `deploy-access.yaml` (per-environment deploy roles, policies, SAM artifacts bucket, Lambda permissions boundary) and `consumer-read-access.yaml` (per-app, per-environment read-only roles for the client app configuration parameters). See the [AWS Deploy Access Setup](aws-deploy-access-setup.md) guide.
+- `cloudformation/` holds the manually deployed AWS access stacks (not part of the SAM application): `github-oidc.yaml` (GitHub OIDC provider) and `deploy-access.yaml` (per-environment deploy roles, policies, SAM artifacts bucket, Lambda permissions boundary), `consumer-read-access.yaml` (per-app, per-environment read-only roles for the client app configuration parameters) and `payments-credentials-access.yaml` (per-environment policy to store, not read, the payment gateway credentials). See the [AWS Deploy Access Setup](aws-deploy-access-setup.md) guide.
 - `template.yaml` defines the API Gateway HTTP APIs, Lambda functions, shared DynamoDB resources, both Cognito pools, S3 buckets, IAM roles, and event-driven processing infrastructure.
 - `src/layers/common/tour_provisioning.py` defines tour-specific DynamoDB table schemas; `scripts/provision_tour.py` and the tour API use that shared table specification.
 - `events/` contains sample payloads for local Lambda invocation. `scripts/simulate/` contains data-generation tools and scenario files. `scripts/smoke/` contains manual end-to-end smoke tests against a deployed non-production stack.

@@ -16,6 +16,9 @@ Globals:
     Runtime: !Ref PythonRuntime
     Architectures:
       - arm64
+    # One JSON object per log line.
+    LoggingConfig:
+      LogFormat: JSON
     # The boundary belongs to the parent stack (cloudformation/deploy-access.yaml).
     PermissionsBoundary: !Sub 'arn:aws:iam::${AWS::AccountId}:policy/tour-data-api-${ParentStackName}-lambda-boundary'
     Environment:
@@ -2285,6 +2288,202 @@ Resources:
             ApiId: !Ref PaymentsMgmtApi
             Path: /v1/payments/mock/simulate
             Method: POST
+
+  # ============================================================================
+  # ALARMS (no actions; watched in CloudWatch, like the main stack's alarms)
+  # ============================================================================
+
+  PaymentCallbackSignatureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A gateway callback was rejected for its signature
+      Namespace: tour-data-api/Payments
+      MetricName: PaymentCallbackSignatureFailure
+      Dimensions:
+        - Name: Stack
+          Value: !Ref ParentStackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentCallbackApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The payment callback API answered with a server error
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref PaymentCallbackApi
+        - Name: Stage
+          Value: !Ref Environment
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  # The poller writes these two once per cycle; a gap between cycles keeps the last state.
+  PaymentsPendingBacklogAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Payments have had no final answer for over 30 minutes
+      Namespace: tour-data-api/Payments
+      MetricName: PaymentsPendingOlderThan30m
+      Dimensions:
+        - Name: Stack
+          Value: !Ref ParentStackName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: ignore
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentsUnknownAttemptsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Open UNKNOWN_ATTEMPT exceptions need an organizer
+      Namespace: tour-data-api/Payments
+      MetricName: PaymentsUnknownAttempts
+      Dimensions:
+        - Name: Stack
+          Value: !Ref ParentStackName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: ignore
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentRefundFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A gateway refund failed
+      Namespace: tour-data-api/Payments
+      MetricName: PaymentRefundFailure
+      Dimensions:
+        - Name: Stack
+          Value: !Ref ParentStackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  PaymentSettlementFetchErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The settlement fetch failed
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref PaymentSettlementFetchFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  BankUploadProcessorErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The bank statement processor failed
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProcessBankUploadFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
 
 Outputs:
   PaymentsLayerArn:

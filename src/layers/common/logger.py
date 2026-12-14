@@ -24,8 +24,9 @@ def get_logger(name: str) -> logging.Logger:
     log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
     logger.setLevel(getattr(logging, log_level, logging.INFO))
 
-    # Configure handler if not already configured
-    if not logger.handlers:
+    # With Lambda's JSON log format the runtime's own handler writes each record as one
+    # JSON object; a second handler here would repeat the line as plain text.
+    if not logger.handlers and os.environ.get("AWS_LAMBDA_LOG_FORMAT") != "JSON":
         handler = logging.StreamHandler()
         formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"

@@ -303,6 +303,20 @@ entries:
         heading: "Events"
     note: "Payment data rules on events. Payment parts of event_engine.py and applicant_events.py are covered here too."
 
+  - id: payments-credentials
+    kind: infra
+    code:
+      - "cloudformation/payments-credentials-access.yaml"
+      - "scripts/seed_payment_secrets.py"
+      - "src/layers/payments/integration/secrets.py"
+    docs:
+      - file: docs/guides/payments-gateway-credentials.md
+        heading: "Store each credential"
+      - file: docs/guides/payments-gateway-credentials.md
+        heading: "Parameter names"
+      - file: docs/guides/aws-deploy-access-setup.md
+        heading: "Step 9: Payment credentials access"
+
   # ---------------------------------------------------------------- events and hotels
   # "Events Examples" is ~7k tokens, too big as one candidate, so the event
   # entries target the H5 examples. events-api catches shared code and new files.
