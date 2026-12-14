@@ -1,7 +1,9 @@
 """Focused tests for simulation scenario contracts and helper utilities."""
 
 from pathlib import Path
+from types import SimpleNamespace
 import importlib.util
+import os
 
 import pytest
 import yaml
@@ -24,7 +26,16 @@ def _load_yaml(path):
         return yaml.safe_load(handle)
 
 
+# The payment layer creates a boto3 resource on import; no test calls AWS.
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+
 generate_data = _load_module()
+# pylint: disable-next=protected-access
+tour_payments = generate_data._payments_module()
+
+# pylint: disable=wrong-import-position,wrong-import-order
+from foundation import bank_csv, bank_matching  # noqa: E402
+from foundation.defaults import BANK_CSV_FORMAT_DEFAULT, SETTINGS_DEFAULTS  # noqa: E402
 
 
 def test_tot_2026_uses_explicit_tour_data_scenario_type():
@@ -266,3 +277,354 @@ def test_registration_scenario_validation_errors():
     config["id_sequence"]["RIDER"]["prefix"] = "P"
     with pytest.raises(ValueError, match="prefixes"):
         generate_data.validate_tour_registration_scenario(config)
+
+
+# ----------------------------------------------------------------------------
+# Tour registration: payments
+# ----------------------------------------------------------------------------
+
+NOW = generate_data.datetime(2026, 3, 10, 12, 0, tzinfo=generate_data.timezone.utc)
+
+
+@pytest.fixture(name="table_env", autouse=True)
+def _table_env(monkeypatch):
+    """Restore the table names that building payment data sets."""
+    for name in ("STACK_NAME", "PAYMENT_LOOKUP_TABLE", "PAYMENT_RECONCILIATION_TABLE"):
+        monkeypatch.setenv(name, "unset")
+
+
+def _build_payments():
+    config = _registration_config()
+    data = _build_registration(config)
+    payments = tour_payments.build_tour_payment_data(
+        config,
+        data,
+        SETTINGS_DEFAULTS,
+        generate_data.date(2026, 3, 10),
+        generate_data.random.Random(7),
+        now=NOW,
+    )
+    return config, data, payments
+
+
+def _activity_of(data, activity_id):
+    return next(
+        a for a in data["event"]["activities"] if a["activityId"] == activity_id
+    )
+
+
+def _lookups(payments, prefix):
+    return {
+        item["refKey"]: item
+        for item in payments["lookups"]
+        if item["refKey"].startswith(prefix)
+    }
+
+
+def test_payment_on_a_set_status_activity_is_rejected():
+    config = _registration_config()
+    config["event"]["activities"][1]["payment"] = {
+        "amount_paise": 1000,
+        "description": "Confirmation",
+    }
+    with pytest.raises(ValueError, match="not allowed on SET_STATUS"):
+        generate_data.validate_tour_registration_scenario(config)
+
+
+@pytest.mark.parametrize(
+    "section, key, value, message",
+    [
+        ("fee_payment_mix", "UPI", 1, "fee_payment_mix must add up to 25"),
+        ("confirmed_mix", "NOT_STARTED", 30, "confirmed_mix exceeds"),
+        ("refunds", "gateway_full", 30, "UPI fee payments"),
+        ("refunds", "outside_gateway", 9, "offline payments"),
+    ],
+)
+def test_wrong_payment_mix_is_rejected(section, key, value, message):
+    config = _registration_config()
+    config["payments"][section][key] = value
+    with pytest.raises(ValueError, match=message):
+        generate_data.validate_tour_registration_scenario(config)
+
+
+def test_payment_activities_need_a_payments_section():
+    config = _registration_config()
+    del config["payments"]
+    with pytest.raises(ValueError, match="payments section is required"):
+        generate_data.validate_tour_registration_scenario(config)
+
+
+def test_every_fee_paid_applicant_has_a_paid_fee_order():
+    _, data, payments = _build_payments()
+    orders = {o["orderId"]: o for o in payments["orders"]}
+    fee = _activity_of(data, "ACT-003")
+    fee_records = {
+        r["riderId"]: r for r in data["records"] if r["activityId"] == "ACT-003"
+    }
+    paid = [
+        a for a in data["applicants"] if a["status"] in {"TOUR_FEE_PAID", "REGISTERED"}
+    ]
+    assert set(fee_records) == {a["preRegistrationId"] for a in paid}
+    for applicant in paid:
+        record = fee_records[applicant["preRegistrationId"]]
+        order = orders[record["paymentOrderId"]]
+        assert order["status"] == "PAID"
+        assert order["amountPaise"] == fee["payment"]["amountPaise"]
+        assert order["participantId"] == applicant["preRegistrationId"]
+        assert record["method"] in {"PAYMENT", "MANUAL"}
+        (entry,) = [
+            e
+            for e in applicant["statusHistory"]
+            if e.get("recordId") == record["recordId"]
+        ]
+        assert entry["source"] == record["method"]
+    assert [r["method"] for r in fee_records.values()].count("MANUAL") == 6
+
+
+def test_addons_are_separate_paid_or_opted_out_records():
+    _, data, payments = _build_payments()
+    orders = {o["orderId"]: o for o in payments["orders"]}
+    for activity_id, paid, opted_out in (("ACT-004", 3, 2), ("ACT-008", 2, 1)):
+        records = [r for r in data["records"] if r["activityId"] == activity_id]
+        completed = [r for r in records if r["outcome"] == "COMPLETED"]
+        assert (len(completed), len(records) - len(completed)) == (paid, opted_out)
+        assert {orders[r["paymentOrderId"]]["status"] for r in completed} == {"PAID"}
+        assert not [
+            r for r in records if r["outcome"] == "OPTED_OUT" and "paymentOrderId" in r
+        ]
+    event = data["event"]
+    assert event["paymentLockedActivityIds"] == ["ACT-003", "ACT-004", "ACT-008"]
+    assert event["paymentLockedAt"]
+    assert data["tour_update"]["paymentsEnabled"] is True
+
+
+def test_order_totals_guards_and_attempt_order():
+    _, _, payments = _build_payments()
+    attempts = {}
+    for attempt in payments["attempts"]:
+        attempts.setdefault(attempt["orderId"], []).append(attempt)
+    for order in payments["orders"]:
+        own = sorted(attempts.get(order["orderId"], []), key=lambda a: a["sk"])
+        successes = [a for a in own if a["attemptStatus"] == "SUCCESS"]
+        assert order["paidPaise"] == sum(a["amountPaise"] for a in successes)
+        if order["status"] == "PAID":
+            assert order["paidAttemptId"] == own[-1]["attemptId"]
+        if order.get("flags") == ["DUPLICATE"]:
+            assert order["paidPaise"] == 2 * order["amountPaise"]
+    guarded = [g["ownerOrderId"] for g in payments["guards"]]
+    assert sorted(guarded) == sorted(
+        o["orderId"] for o in payments["orders"] if o["purpose"] == "ACTIVITY"
+    )
+    assert len({g["orderId"] for g in payments["guards"]}) == len(guarded)
+
+
+def test_confirmed_and_request_mixes():
+    config, data, payments = _build_payments()
+    confirmed = {
+        a["preRegistrationId"] for a in data["applicants"] if a["status"] == "CONFIRMED"
+    }
+    unpaid = [o for o in payments["orders"] if o["participantId"] in confirmed]
+    attempts = {a["orderId"]: a for a in payments["attempts"]}
+    assert sorted(
+        (o["status"], attempts[o["orderId"]]["attemptStatus"]) for o in unpaid
+    ) == [
+        ("IN_PROGRESS", "PENDING"),
+        ("IN_PROGRESS", "PENDING"),
+        ("OPEN", "FAILED"),
+        ("OPEN", "FAILED"),
+        ("OPEN", "UNKNOWN"),
+    ]
+    requests = [o for o in payments["orders"] if o["purpose"] == "REQUEST"]
+    statuses = [o["status"] for o in requests]
+    for status, count in config["payments"]["requests"][0]["outcome_mix"].items():
+        assert statuses.count(status) == count
+    assert {o["participantType"] for o in requests} <= {"APPLICANT", "TOUR_RIDER"}
+    expiry = _lookups(payments, "WATCH#EXPIRY#")
+    assert {item["orderId"] for item in expiry.values()} == {
+        o["orderId"] for o in requests if o["status"] == "OPEN"
+    }
+
+
+def test_pending_attempts_are_watched_and_known_to_the_mock():
+    _, _, payments = _build_payments()
+    mock = {entry["key"]: entry["record"] for entry in payments["mock_records"]}
+    watches = _lookups(payments, "WATCH#ATTEMPT#")
+    pending = [a for a in payments["attempts"] if a["attemptStatus"] == "PENDING"]
+    assert len(watches) == len(pending) == 2
+    for attempt in pending:
+        watch = watches[f"WATCH#ATTEMPT#{attempt['attemptId']}"]
+        assert watch["createdAt"] == attempt["createdAt"]
+        assert mock[f"MOCK#{attempt['providerOrderRef']}"]["status"] == "SUCCESS"
+    for attempt in payments["attempts"]:
+        if attempt["channel"] == "UPI_INTENT":
+            ref = attempt["providerOrderRef"]
+            assert f"MOCK#{ref}" in mock
+            assert f"PORDER#mock#{ref}" in _lookups(payments, "PORDER#")
+
+
+def test_shared_items_are_marked_for_cleaning():
+    _, _, payments = _build_payments()
+    shared = payments["lookups"] + tour_payments.reconciliation_items(payments)
+    shared += [entry["record"] for entry in payments["mock_records"]]
+    assert {(item["tourId"], item["source"]) for item in shared} == {
+        ("TOT-2027", "SIMULATION")
+    }
+
+
+def test_refunds_stay_within_the_paid_amount():
+    _, _, payments = _build_payments()
+    orders = {o["orderId"]: o for o in payments["orders"]}
+    attempts = {a["attemptId"]: a for a in payments["attempts"]}
+    refunds = payments["refunds"]
+    assert sorted((r["mode"], r["refundStatus"]) for r in refunds) == [
+        ("GATEWAY", "FAILED"),
+        ("GATEWAY", "SUCCESS"),
+        ("GATEWAY", "SUCCESS"),
+        ("OUTSIDE_GATEWAY", "SUCCESS"),
+    ]
+    for refund in refunds:
+        order = orders[refund["orderId"]]
+        assert 0 < refund["amountPaise"] <= attempts[refund["attemptId"]]["amountPaise"]
+        assert order["refundedPaise"] <= order["paidPaise"]
+        expected = refund["amountPaise"] if refund["refundStatus"] == "SUCCESS" else 0
+        assert order["refundedPaise"] == expected
+    kinds = sorted(item["type"] for item in payments["exceptions"])
+    assert kinds == [
+        "DUPLICATE_PAYMENT",
+        "LATE_COMPLETION",
+        "REFUND_FAILED",
+        "UNKNOWN_ATTEMPT",
+    ]
+
+
+def test_old_successes_are_settled_and_recent_ones_left_to_the_job():
+    _, _, payments = _build_payments()
+    waiting = {item["attemptId"] for item in _lookups(payments, "SETTLEWAIT#").values()}
+    settled = {a["attemptId"] for a in payments["attempts"] if a.get("settlementId")}
+    online = {
+        a["attemptId"]
+        for a in payments["attempts"]
+        if a["channel"] == "UPI_INTENT" and a["attemptStatus"] == "SUCCESS"
+    }
+    assert settled and waiting
+    assert settled | waiting == online and not settled & waiting
+    lines = [s for s in payments["settlements"] if s["sk"].startswith("LINE#")]
+    assert {line["attemptId"] for line in lines} == settled
+    for meta in (s for s in payments["settlements"] if s["sk"] == "META"):
+        own = [line for line in lines if line["pk"] == meta["pk"]]
+        assert meta["netPaise"] == sum(line["netPaise"] for line in own)
+        assert meta["grossPaise"] - meta["feesPaise"] - meta["taxPaise"] == (
+            meta["netPaise"]
+        )
+
+
+def test_bank_csv_is_read_and_matched_by_the_platform(tmp_path):
+    _, _, payments = _build_payments()
+    path = tmp_path / "statement.csv"
+    tour_payments.write_bank_csv(payments["bank_rows"], str(path))
+
+    parsed = bank_csv.parse(path.read_bytes(), BANK_CSV_FORMAT_DEFAULT)
+    assert not parsed.errors
+    settlements = [s for s in payments["settlements"] if s["sk"] == "META"]
+    credit_lines = [row["description"] for row in parsed.rows if row["creditPaise"]]
+    for settlement in settlements:
+        assert any(settlement["utr"] in text for text in credit_lines)
+
+    candidates = [
+        {
+            "type": "SETTLEMENT",
+            "id": s["settlementId"],
+            "amountPaise": s["netPaise"],
+            "date": s["date"],
+            "references": [s["utr"], s["providerRef"], s["settlementId"]],
+            "claimed": False,
+        }
+        for s in settlements
+    ] + [
+        {
+            "type": item["type"],
+            "id": item["targetId"],
+            "amountPaise": item["amountPaise"],
+            "date": item["date"],
+            "references": [item["reference"]],
+            "claimed": False,
+        }
+        for item in payments["expected"]
+    ]
+    bank_matching.match(parsed.rows, candidates)
+    statuses = [row["matchStatus"] for row in parsed.rows]
+    assert statuses.count("MATCHED") == len(candidates)
+    assert statuses.count("UNMATCHED") == 3
+
+
+class _ReadOnlyDynamo:
+    """Answers the guard's two reads; anything else fails the test."""
+
+    def __init__(self, mode):
+        self.item = {"config": {"mode": mode}} if mode else None
+        self.tables = []
+
+    def Table(self, name):  # pylint: disable=invalid-name
+        self.tables.append(name)
+        response = {"Item": self.item} if self.item else {}
+        return SimpleNamespace(get_item=lambda **_: response, load=lambda: None)
+
+
+@pytest.mark.parametrize(
+    "stack_name, mode, message",
+    [
+        ("dev", "SANDBOX", "SANDBOX mode"),
+        ("dev", None, "make seed-app-config"),
+        ("prod", "MOCK", "never written to prod"),
+    ],
+)
+@pytest.mark.parametrize("flags", [{}, {"dry_run": True}, {"clean_only": True}])
+def test_guard_stops_the_run_before_any_write(
+    monkeypatch, caplog, tmp_path, stack_name, mode, message, flags
+):
+    fake = _ReadOnlyDynamo(mode)
+    monkeypatch.setattr(
+        generate_data, "create_dynamodb_session", lambda region: (None, fake)
+    )
+    args = SimpleNamespace(
+        **{
+            "dry_run": False,
+            "clean": False,
+            "clean_only": False,
+            "output_dir": str(tmp_path),
+            **flags,
+        }
+    )
+    with pytest.raises(SystemExit) as stop:
+        generate_data.run_tour_registration_scenario(
+            args, _registration_config(), stack_name, None, 42
+        )
+    assert stop.value.code == 1
+    assert message in caplog.text
+    assert not list(tmp_path.iterdir())
+
+
+def test_guard_needs_the_payment_table_and_returns_the_settings():
+    config = _registration_config()
+    settings = tour_payments.require_mock_stack(config, "dev", _ReadOnlyDynamo("MOCK"))
+    assert settings["mode"] == "MOCK"
+    assert settings["pollLimitHours"] == SETTINGS_DEFAULTS["pollLimitHours"]
+
+    fake = _ReadOnlyDynamo("MOCK")
+    reads = fake.Table
+
+    def missing(name):
+        table = reads(name)
+        if "-Payment-" in name:
+
+            def load():
+                raise generate_data.ClientError(
+                    {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeTable"
+                )
+
+            table.load = load
+        return table
+
+    fake.Table = missing
+    with pytest.raises(tour_payments.PaymentGuardError, match="re-provision"):
+        tour_payments.require_mock_stack(config, "dev", fake)

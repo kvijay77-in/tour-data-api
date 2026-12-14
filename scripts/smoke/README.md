@@ -56,4 +56,6 @@ python scripts/simulate/generate_data.py \
 ```
 
 (set `tour.tour_id` and `event.event_id` in a copy of the scenario first), or
-re-provision a throw-away tour.
+re-provision a throw-away tour. The scenario takes payments, so this works only
+on a `MOCK` stack and also deletes the tour's payment data; see
+[Tour registration payments](../simulate/README.md#tour-registration-payments).

@@ -2259,6 +2259,16 @@ def build_room_allocation_items(config, anchor_date, rider_ids):
     return items
 
 
+def _payment_block(payment_cfg):
+    """Scenario ``payment`` -> the activity's ``payment`` block (enabled by default)."""
+    keys = {
+        "amount_paise": "amountPaise",
+        "on_success_status": "onSuccessStatus",
+    }
+    block = {keys.get(key, key): value for key, value in payment_cfg.items()}
+    return {"enabled": True, **block}
+
+
 def build_activity_item(activity_cfg, context):
     """Convert one scenario-config activity entry into an Event.activities[] item."""
     merged = {**ACTIVITY_CONFIG_DEFAULTS, **activity_cfg}
@@ -2277,6 +2287,8 @@ def build_activity_item(activity_cfg, context):
     }
     if "self_service_allowed" in activity_cfg:
         item["selfServiceAllowed"] = activity_cfg["self_service_allowed"]
+    if activity_cfg.get("payment") is not None:
+        item["payment"] = _payment_block(activity_cfg["payment"])
     for config_key, item_key in ACTIVITY_EXTENSION_KEYS.items():
         if activity_cfg.get(config_key) is not None:
             item[item_key] = activity_cfg[config_key]
@@ -3021,10 +3033,26 @@ def validate_tour_registration_scenario(config):
         raise ValueError(
             f"applicants.roommates needs {needed} fee-paid applicants; status_mix has {paid}"
         )
-    for option, count in (applicants_cfg.get("addons") or {}).items():
-        if int(count) > paid:
-            raise ValueError(f"applicants.addons.{option} exceeds fee-paid applicants")
     resolve_id_sequence(None, config.get("id_sequence"))
+    built = [
+        build_activity_item(item, {"anchor_date": date.today()}) for item in activities
+    ]
+    if (
+        config.get("payments") is not None
+        or applicants_cfg.get("addons")
+        or any(item.get("payment") for item in built)
+    ):
+        _payments_module().validate_payments(config, built)
+
+
+def _payments_module():
+    """The payment part, imported on demand: it loads the payment layers and boto3."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.append(here)
+    import tour_payments  # pylint: disable=import-outside-toplevel
+
+    return tour_payments
 
 
 def _activity_with_effect(activities, effect, predicate=None):
@@ -3046,6 +3074,20 @@ def _input_activity(activities, field_type):
             ):
                 return activity, field
     return None, None
+
+
+def _payment_for(activities, current, target):
+    """The payment activity whose success moves current -> target, if any."""
+    for activity in activities:
+        payment = activity.get("payment") or {}
+        eligible = activity.get("eligibleStatuses") or []
+        if (
+            payment.get("enabled")
+            and payment.get("onSuccessStatus") == target
+            and (not eligible or current in eligible)
+        ):
+            return activity
+    return None
 
 
 def _decision_for(activities, current, target):
@@ -3168,7 +3210,6 @@ def build_tour_registration_data(
     allocate_activity = _activity_with_effect(activities, "ALLOCATE_RIDER_ID")
     withdraw_activity = _activity_with_effect(activities, "WITHDRAW_PARTICIPANT")
     roommate_activity, roommate_field = _input_activity(activities, "PARTICIPANT_REF")
-    addon_activity, addon_field = _input_activity(activities, "MULTI_SELECT")
 
     pre_cfg = id_config["PRE_REGISTRATION"]
     rider_cfg = id_config["RIDER"]
@@ -3235,6 +3276,10 @@ def build_tour_registration_data(
                     )
             elif target == "REGISTERED":
                 activity, decision, method = allocate_activity, None, "MANUAL"
+            elif _payment_for(activities, before, target):
+                # An online payment; build_tour_payment_data changes offline ones.
+                activity = _payment_for(activities, before, target)
+                decision, method = None, "PAYMENT"
             else:
                 (activity, decision), method = (
                     _decision_for(activities, before, target),
@@ -3267,7 +3312,7 @@ def build_tour_registration_data(
                     "activityId": activity["activityId"],
                     "recordId": record["recordId"],
                     "decision": decision,
-                    "source": "SELF_SERVICE" if method == "SELF_SERVICE" else "STAFF",
+                    "source": "STAFF" if method == "MANUAL" else method,
                 },
             )
             if allocated:
@@ -3343,24 +3388,24 @@ def build_tour_registration_data(
                 target["preRegistrationId"],
                 11,
             )
-    if addon_activity:
-        for option, count in (applicants_cfg.get("addons") or {}).items():
-            for applicant in rng.sample(paid, int(count)):
-                current = (
-                    (
-                        applicant["activityInputs"].get(addon_activity["activityId"])
-                        or {}
-                    )
-                    .get("inputs", {})
-                    .get(addon_field["key"], [])
+    # Each priced add-on is its own activity: paid (online) or opted out.
+    by_id = {activity["activityId"]: activity for activity in activities}
+    for activity_id, mix in (applicants_cfg.get("addons") or {}).items():
+        paid_count = int(mix.get("paid", 0))
+        chosen = rng.sample(paid, paid_count + int(mix.get("opted_out", 0)))
+        for index, applicant in enumerate(chosen):
+            opted_out = index >= paid_count
+            records.append(
+                _sim_record(
+                    occurrence_item,
+                    by_id[activity_id],
+                    applicant["preRegistrationId"],
+                    applicant["tourFeePaidAt"][:11] + "12:30:00Z",
+                    method="SELF_SERVICE" if opted_out else "PAYMENT",
+                    scannedBy=applicant["profileId"] if opted_out else None,
+                    outcome="OPTED_OUT" if opted_out else None,
                 )
-                capture(
-                    applicant,
-                    addon_activity,
-                    addon_field,
-                    sorted(set(current) | {option}),
-                    12,
-                )
+            )
 
     rider_tours = []
     for applicant in applicants:
@@ -3448,6 +3493,9 @@ def clean_tour_registration_data(dynamodb, stack_name, tour_id, event_id):
 def run_tour_registration_scenario(args, config, stack_name, region, seed):
     """Execute the tour registration (APPLICANT event) simulation scenario."""
     scenario = get_scenario_metadata(config)
+    if region:
+        # Read by the payment layer when it is imported.
+        os.environ["AWS_DEFAULT_REGION"] = region
     validate_tour_registration_scenario(config)
     tour_id = config["tour"]["tour_id"]
     event_id = config["event"]["event_id"]
@@ -3465,6 +3513,16 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
     _, dynamodb = create_dynamodb_session(region)
     rng = random.Random(seed)
 
+    # Before any write, also for --dry-run and --clean-only.
+    payments = _payments_module() if config.get("payments") else None
+    settings = None
+    if payments:
+        try:
+            settings = payments.require_mock_stack(config, stack_name, dynamodb)
+        except payments.PaymentGuardError as error:
+            logger.error("%s", error)
+            sys.exit(1)
+
     tour = fetch_tour(dynamodb, stack_name, tour_id)
     if not tour or tour.get("status") != "OPEN" or not tour.get("provisionedAt"):
         logger.error("Tour '%s' must exist, be provisioned and in OPEN status", tour_id)
@@ -3475,8 +3533,15 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
         or args.clean_only
         or (config.get("options") or {}).get("clean_before_load")
     )
-    if args.clean_only:
+
+    def clean_all():
         clean_tour_registration_data(dynamodb, stack_name, tour_id, event_id)
+        if payments:
+            counts = payments.clean_payment_data(dynamodb, stack_name, tour_id)
+            logger.info("  Cleaned payment items: %s", counts)
+
+    if args.clean_only:
+        clean_all()
         logger.info("Clean-only complete.")
         return
     if tour.get("idSequenceConfig") and not clean:
@@ -3528,8 +3593,35 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
         len(data["records"]),
         len(data["tour_riders"]),
     )
+    payment_data = None
+    if payments:
+        payment_data = payments.build_tour_payment_data(
+            config, data, settings, anchor_date, rng
+        )
+        logger.info(
+            "Built %s payment order(s), %s attempt(s), %s refund(s)",
+            len(payment_data["orders"]),
+            len(payment_data["attempts"]),
+            len(payment_data["refunds"]),
+        )
+        if payment_data["bank_rows"]:
+            path = os.path.join(args.output_dir, "tour_registration_bank_statement.csv")
+            payments.write_bank_csv(payment_data["bank_rows"], path)
+            logger.info("  Written: %s (upload it in the management app)", path)
 
     if args.dry_run:
+        if payments:
+            for name, items in (
+                ("orders", payments.table_items(payment_data)),
+                ("lookup", payment_data["lookups"] + payment_data["mock_records"]),
+                ("reconciliation", payments.reconciliation_items(payment_data)),
+            ):
+                write_json(
+                    items,
+                    os.path.join(
+                        args.output_dir, f"tour_registration_payment_{name}.json"
+                    ),
+                )
         for name in (
             "event",
             "occurrence",
@@ -3548,7 +3640,7 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
 
     if clean:
         logger.info("Cleaning existing registration data...")
-        clean_tour_registration_data(dynamodb, stack_name, tour_id, event_id)
+        clean_all()
     if config.get("id_sequence"):
         config_table.put_item(
             Item={
@@ -3576,6 +3668,12 @@ def run_tour_registration_scenario(args, config, stack_name, region, seed):
         logger.info("  %s: loaded %s, failed %s", full_name, loaded, failed)
     update = data["tour_update"]
     names = ["idSequenceConfig", "preRegistrationSeq", "riderSeq", "registrationOpen"]
+    if payments:
+        counts = payments.load_payment_data(dynamodb, stack_name, tour_id, payment_data)
+        for table_name, count in counts.items():
+            logger.info("  %s: loaded %s", table_name, count)
+        if update.get("paymentsEnabled"):
+            names.append("paymentsEnabled")
     expression = (
         "SET " + ", ".join(f"{n} = :{n}" for n in names) + ", idSequenceLockedAt = :now"
     )

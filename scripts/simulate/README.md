@@ -1,9 +1,9 @@
 # Test Data Simulation Utility
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-14_
 
 Generate and load tour-specific test data into DynamoDB tables for development and testing of the Tour Data API. This utility is template-driven — define a scenario in YAML and the script generates tour riders, rides, check-in records, or events-engine test data (event definitions, occurrences, activity scans, hotels, and room allocations) accordingly.
 
-**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table. The `tour_registration_generation` scenario creates applicants for an `OPEN` tour from existing profiles and also writes `RiderTours`, `TourMaster` registration fields and an optional `ID_SEQUENCE` override.
+**Important:** Tour and event generation scenarios read existing data from shared tables (RiderProfile, TourMaster) and populate tour-specific tables. Rider profiles and the tour master record must already exist; event scenarios also require riders already registered for the tour by a `tour_data_generation` run. The separate `personal_code_update` scenario updates eligible rows in the shared `RiderProfile` table. The `tour_registration_generation` scenario creates applicants for an `OPEN` tour from existing profiles and also writes `RiderTours`, `TourMaster` registration fields and an optional `ID_SEQUENCE` override. With a `payments` section it also writes [mock payment data](#tour-registration-payments), on `MOCK` stacks only.
 
 ## Prerequisites
 
@@ -464,7 +464,7 @@ Linked occurrences (for example Baggage Loading/Unloading) are resolved automati
 
 The `tour_registration_generation` scenario populates the [tour registration](../../docs/design/tour-registration.md) workflow. `scenarios/tour_registration.yaml` is the ready-to-use example.
 
-**Prerequisites:** the tour exists in `TourMaster`, is provisioned (the `TourApplicant-{tourId}` table exists) and is in `OPEN` status; enough `RiderProfile` items that are not yet applicants or riders of the tour (the sum of `status_mix`). A tour that already issued IDs needs `--clean` (or `options.clean_before_load`).
+**Prerequisites:** the tour exists in `TourMaster`, is provisioned (the `TourApplicant-{tourId}` table exists) and is in `OPEN` status; enough `RiderProfile` items that are not yet applicants or riders of the tour (the sum of `status_mix`). A tour that already issued IDs needs `--clean` (or `options.clean_before_load`). The ready-to-use scenario takes payments, so it has [further prerequisites](#tour-registration-payments).
 
 ```yaml
 scenario:        # type: tour_registration_generation, mode: create
@@ -477,18 +477,87 @@ event:           # event_id, event_name, location, self_service_allowed,
                  # occurrence {seq, start_offset_days, end_offset_days, state: ACTIVE|PLANNED},
                  # activities (needs exactly one CREATE_PARTICIPANT, a SET_STATUS
                  # and an ALLOCATE_RIDER_ID activity)
+                 # payment activities: payment {amount_paise, description, on_success_status?}
 applicants:
   status_mix:    # applicants per status: PRE_REGISTERED, WAIT_LISTED, NOT_ACCEPTED,
                  # CONFIRMED, TOUR_FEE_PAID, REGISTERED, WITHDRAWN
   roommates:     # {mutual_pairs, one_way} roommate choices among fee-paid/registered applicants
-  addons:        # option value -> number of applicants that opted in
+  addons:        # add-on payment activity ID -> {paid, opted_out} applicants
   include_personal_code_gaps: 3   # REGISTERED applicants whose profile has no personalCode
+payments:        # required when the event has payment activities (see below)
 options:         # seed, clean_before_load
 ```
 
-What it writes: the `APPLICANT` event and one occurrence; `TourApplicant` rows with status history; `EventActivityLogs` records for pre-registration, decisions, fee payment, roommate and add-on inputs, withdrawals and Rider ID allocation; `TourRider` rows (with `preRegistrationId`) for the `REGISTERED` subset; `RiderTours` rows; and `TourMaster` (`idSequenceConfig` lock, `preRegistrationSeq`, `riderSeq`, `registrationOpen`, `registrationEventId`). Pre-registration and Rider IDs follow the resolved `ID_SEQUENCE` format, and Rider IDs skip IDs already in `TourRider`.
+What it writes: the `APPLICANT` event and one occurrence; `TourApplicant` rows with status history; `EventActivityLogs` records for pre-registration, decisions, fee payment, roommate inputs, add-ons, withdrawals and Rider ID allocation; `TourRider` rows (with `preRegistrationId`) for the `REGISTERED` subset; `RiderTours` rows; and `TourMaster` (`idSequenceConfig` lock, `preRegistrationSeq`, `riderSeq`, `registrationOpen`, `registrationEventId`). Pre-registration and Rider IDs follow the resolved `ID_SEQUENCE` format, and Rider IDs skip IDs already in `TourRider`.
 
 `--dry-run` writes the generated items to `output/tour_registration_*.json` without changing DynamoDB. `--clean-only` (and cleaning before a load) removes the scenario's applicants, their `RiderTours` rows, allocated riders and event data, and resets the `TourMaster` registration fields and ID counters.
+
+### Tour registration payments
+
+The tour fee and the add-ons are payment activities, and the [payments](../../docs/design/payments.md) data behind them is simulated (`tour_payments.py`).
+
+**Further prerequisites:**
+
+- the payments backend is deployed and seeded (`make deploy-env`);
+- the tour was provisioned, or re-provisioned, after that deployment, so `Payment-{tourId}` exists;
+- `AppConfig` `PAYMENT/SETTINGS.mode` is `MOCK`. Also set `enabled: true` there (management app, Payment settings) if the apps are to take payments afterwards.
+
+**Mode guard.** Before anything is written, also for `--dry-run` and `--clean-only`, the run checks that `payments.required_mode` is `MOCK`, the stack is not `prod`, the stored mode is `MOCK` and the `Payment` table exists. Otherwise it logs the reason and exits with an error. There is no variant of the scenario without payments.
+
+#### `payments` reference
+
+Each priced activity has a `payment` block: `amount_paise` (integer), `description` and, for the tour fee, `on_success_status: TOUR_FEE_PAID`. The rules are those of the event definition API. The block is enabled unless it says `enabled: false`.
+
+```yaml
+payments:
+  required_mode: MOCK     # must be MOCK
+  enable_tour: true       # sets TourMaster.paymentsEnabled
+  fee_payment_mix:        # adds up to TOUR_FEE_PAID + REGISTERED
+    UPI: 17
+    UPI_AFTER_FAILURE: 2  # a declined attempt, then a successful retry
+    CASH: 3               # recorded by staff
+    BANK_TRANSFER: 3      # recorded by staff, with a bank reference
+  confirmed_mix:          # CONFIRMED applicants, at most their number
+    NOT_STARTED: 4        # no order
+    FAILED: 2             # open order with a declined attempt
+    PENDING: 2            # paid at the mock; the status poller completes it
+    UNKNOWN: 1            # given up after the poll limit, with an exception
+  requests:               # payment requests; REGISTERED riders by Rider ID
+    - title: "Jersey"
+      amount_paise: 150000
+      expires_offset_days: 10
+      participant_statuses: [TOUR_FEE_PAID, REGISTERED]
+      outcome_mix: { OPEN: 4, PAID: 6, CANCELLED: 1, EXPIRED: 1 }
+  refunds:                # each on a fee order of its own
+    { gateway_partial: 1, gateway_full: 1, gateway_failed: 1, outside_gateway: 1 }
+  exceptions: { duplicate: 1, late_completion: 1 }
+  settlements: { enabled: true }
+  bank_statement: { enabled: true, unrelated_lines: 3 }
+```
+
+The gateway refunds and the exceptions use `UPI` fee payments, and the outside refunds use offline ones, so those mixes must be large enough.
+
+#### What it writes
+
+| Where | What |
+|---|---|
+| `Payment-{tourId}` | Orders, guards, attempts, refunds and timelines |
+| `PaymentLookup` | Provider references, poller and expiry work items, settlement waits and the mock provider's records |
+| `PaymentReconciliation` | Exceptions, settlements and the expected bank transfers and outside refunds |
+| `Event-{tourId}`, `EventActivityLogs-{tourId}` | Payment lock on the activities; `paymentOrderId` on fee and add-on records (`method` `PAYMENT`, or `MANUAL` when paid offline) |
+| `TourMaster` | `paymentsEnabled` |
+
+`--dry-run` writes the payment items to `output/tour_registration_payment_{orders,lookup,reconciliation}.json`. The fees and refund delay come from `PAYMENT/SETTINGS.mock`.
+
+#### After loading
+
+- **Status poller.** It completes the `PENDING` payments within a few minutes (`pollIntervalMinutes`): the order becomes `PAID`, the activity record is written and the applicant moves to `TOUR_FEE_PAID`. Those riders get the normal payment notifications.
+- **Settlements.** UPI successes before yesterday (IST) are already settled. The daily settlement fetch picks up the newer ones and the refunds. With `settlements.enabled: false` nothing is settled, and older successes are raised as `SETTLEMENT_MISSING`.
+- **Bank statement.** Every run, also a dry run, writes `output/tour_registration_bank_statement.csv` in the `DEFAULT` bank format. Upload it on the management app's bank uploads screen (`POST /v1/payments/bank-uploads`). Its settlement, bank-transfer and outside-refund lines match automatically; the unrelated lines stay unmatched.
+
+#### Cleaning
+
+Cleaning also deletes **every** item of `Payment-{tourId}` and every `PaymentLookup` item of the tour, and from `PaymentReconciliation` the tour's items that the simulator wrote (`source = SIMULATION`). It leaves `paymentsEnabled` as it is. It also leaves what the running system added afterwards, such as bank uploads and their lines, settlements fetched by the daily job and new exceptions.
 
 ## Data Generation Details
 
@@ -542,6 +611,8 @@ If `options.update_tour_status` is true and `tour.target_status` is set, the scr
 scripts/simulate/
 ├── README.md                        # This file
 ├── generate_data.py                 # Main data generation script
+├── tour_payments.py                 # Payment part of the tour registration scenario
+├── test_simulation_scenarios.py     # Scenario and generator tests
 ├── scenarios/                       # Scenario configuration files
 │   ├── tot_2026.yaml                # TOT-2026 tour scenario (tour_data_generation)
 │   ├── event_day0_registration.yaml # Day 0 Registration event (event_data_generation)
@@ -556,4 +627,5 @@ scripts/simulate/
 - Rider profiles must already exist in the RiderProfile table — the script does not create profiles.
 - `event_data_generation` scenarios require riders already registered in `TourRider-{tourId}` — run a `tour_data_generation` scenario for the tour first.
 - `tour_registration_generation` runs only on a provisioned `OPEN` tour and creates exactly one occurrence for the registration event.
+- Simulated payments exist only at the mock provider and are written only to `MOCK` stacks that are not `prod`.
 - `room_allocation` generation assigns a single hotel per configured night; multi-hotel nights require multiple manually-listed room allocation entries (not currently auto-generated).

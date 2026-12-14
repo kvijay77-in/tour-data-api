@@ -4,12 +4,18 @@
 # Creates a tour registration event (participantScope APPLICANT) on a
 # provisioned OPEN tour, and applicants from existing rider profiles spread
 # across every registration status, with decision, fee, roommate and add-on
-# records and Rider IDs for the REGISTERED subset.
+# records and Rider IDs for the REGISTERED subset. The tour fee and the add-ons
+# are paid: the payments section also creates payment requests, offline payments,
+# refunds, exceptions, mock settlements and a bank statement CSV.
 #
 # Prerequisites:
 #   - the tour exists in TourMaster, is provisioned (TourApplicant table exists)
 #     and is in OPEN status
 #   - enough RiderProfile items that are not yet in the tour (sum of status_mix)
+#   - the payments backend is deployed and seeded, and PAYMENT/SETTINGS.mode is
+#     MOCK (never prod); otherwise the run stops before writing anything
+#   - the tour was provisioned (or re-provisioned) after that deployment, so the
+#     Payment-{tourId} table exists
 #
 # Usage:
 #   python scripts/simulate/generate_data.py \
@@ -71,28 +77,40 @@ event:
     - activity_id: ACT-003
       name: "Tour fee payment"
       sequence_no: 2
-      effect: SET_STATUS
+      effect: NONE
+      self_service_allowed: true
       eligible_statuses: [CONFIRMED]
       closes_offset_days: 30
-      decision_options:
-        - { value: PAID, label: "Fee paid", targetStatus: TOUR_FEE_PAID }
+      payment:
+        amount_paise: 2500000
+        description: "Tour fee"
+        on_success_status: TOUR_FEE_PAID
+    # Each priced add-on is its own optional payment activity.
     - activity_id: ACT-004
-      name: "Add-on selection"
+      name: "Add-on: Single occupancy"
       sequence_no: 3
-      effect: CAPTURE_INPUT
+      effect: NONE
       self_service_allowed: true
       eligible_statuses: [TOUR_FEE_PAID]
-      notify_on_record_rule_id: APPLICANT_ADDON_SELECTED
-      input_fields:
-        - key: addons
-          label: "Add-ons"
-          type: MULTI_SELECT
-          options:
-            - { value: SINGLE_OCCUPANCY, label: "Single occupancy" }
-            - { value: EXTRA_NIGHT, label: "Extra night" }
+      allow_opt_out: true
+      mandatory: false
+      payment:
+        amount_paise: 800000
+        description: "Single occupancy"
+    - activity_id: ACT-008
+      name: "Add-on: Extra night"
+      sequence_no: 4
+      effect: NONE
+      self_service_allowed: true
+      eligible_statuses: [TOUR_FEE_PAID]
+      allow_opt_out: true
+      mandatory: false
+      payment:
+        amount_paise: 350000
+        description: "Extra night"
     - activity_id: ACT-005
       name: "Roommate preference"
-      sequence_no: 4
+      sequence_no: 5
       effect: CAPTURE_INPUT
       self_service_allowed: true
       eligible_statuses: [TOUR_FEE_PAID]
@@ -104,12 +122,12 @@ event:
           refAllowedStatuses: [TOUR_FEE_PAID, REGISTERED]
     - activity_id: ACT-006
       name: "Withdraw registration"
-      sequence_no: 5
+      sequence_no: 6
       effect: WITHDRAW_PARTICIPANT
       self_service_allowed: true
     - activity_id: ACT-007
       name: "Allocate Rider ID"
-      sequence_no: 6
+      sequence_no: 7
       effect: ALLOCATE_RIDER_ID
       eligible_statuses: [TOUR_FEE_PAID]
 
@@ -123,9 +141,36 @@ applicants:
     REGISTERED: 15
     WITHDRAWN: 5
   roommates: { mutual_pairs: 6, one_way: 4 }
-  addons: { SINGLE_OCCUPANCY: 3, EXTRA_NIGHT: 2 }
+  # Per add-on activity: fee-paid applicants who paid it, or opted out.
+  addons:
+    ACT-004: { paid: 3, opted_out: 2 }
+    ACT-008: { paid: 2, opted_out: 1 }
   # REGISTERED applicants whose profile has no personalCode (allocation warning).
   include_personal_code_gaps: 3
+
+payments:
+  required_mode: MOCK            # the run stops unless the stack is in MOCK mode
+  enable_tour: true              # TourMaster.paymentsEnabled
+  fee_payment_mix:               # must add up to TOUR_FEE_PAID + REGISTERED
+    UPI: 17
+    UPI_AFTER_FAILURE: 2         # a FAILED attempt, then a successful retry
+    CASH: 3
+    BANK_TRANSFER: 3
+  confirmed_mix:                 # CONFIRMED applicants (fee not paid yet)
+    NOT_STARTED: 4
+    FAILED: 2                    # order OPEN with a FAILED attempt
+    PENDING: 2                   # mock state SUCCESS, so the poller completes it
+    UNKNOWN: 1                   # attempt UNKNOWN + exception
+  requests:
+    - title: "Jersey"
+      amount_paise: 150000
+      expires_offset_days: 10
+      participant_statuses: [TOUR_FEE_PAID, REGISTERED]
+      outcome_mix: { OPEN: 4, PAID: 6, CANCELLED: 1, EXPIRED: 1 }
+  refunds: { gateway_partial: 1, gateway_full: 1, gateway_failed: 1, outside_gateway: 1 }
+  exceptions: { duplicate: 1, late_completion: 1 }
+  settlements: { enabled: true }          # for UPI successes before yesterday
+  bank_statement: { enabled: true, unrelated_lines: 3 }   # CSV for a manual upload
 
 options:
   seed: 42
