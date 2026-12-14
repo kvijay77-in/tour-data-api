@@ -1,24 +1,34 @@
 """Focused tests for simulation scenario contracts and helper utilities."""
 
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-import importlib.util
 import os
+import random
+import sys
 
 import pytest
 import yaml
+from botocore.exceptions import ClientError
 
 SIMULATE_DIR = Path(__file__).resolve().parent
-MODULE_PATH = SIMULATE_DIR / "generate_data.py"
 SCENARIO_DIR = SIMULATE_DIR / "scenarios"
+# The scripts import their sibling modules by name, as when they are run.
+sys.path.insert(0, str(SIMULATE_DIR))
+# The payment layer creates a boto3 resource on import; no test calls AWS.
+os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("generate_data", MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+# pylint: disable=wrong-import-position
+import common
+import event_data
+import events_common
+import generate_data
+import personal_code
+import tour_data
+import tour_payments
+import tour_registration
+from foundation import bank_csv, bank_matching  # found through tour_payments
+from foundation.defaults import BANK_CSV_FORMAT_DEFAULT, SETTINGS_DEFAULTS
 
 
 def _load_yaml(path):
@@ -26,52 +36,35 @@ def _load_yaml(path):
         return yaml.safe_load(handle)
 
 
-# The payment layer creates a boto3 resource on import; no test calls AWS.
-os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
-
-generate_data = _load_module()
-# pylint: disable-next=protected-access
-tour_payments = generate_data._payments_module()
-
-# pylint: disable=wrong-import-position,wrong-import-order
-from foundation import bank_csv, bank_matching  # noqa: E402
-from foundation.defaults import BANK_CSV_FORMAT_DEFAULT, SETTINGS_DEFAULTS  # noqa: E402
-
-
 def test_tot_2026_uses_explicit_tour_data_scenario_type():
     config = _load_yaml(SCENARIO_DIR / "tot_2026.yaml")
 
-    assert (
-        generate_data.get_scenario_type(config) == generate_data.SCENARIO_TYPE_TOUR_DATA
-    )
-    assert generate_data.get_scenario_mode(config) == generate_data.SCENARIO_MODE_CREATE
-    generate_data.validate_tour_data_scenario(config)
+    assert common.get_scenario_type(config) == common.SCENARIO_TYPE_TOUR_DATA
+    assert common.get_scenario_mode(config) == common.SCENARIO_MODE_CREATE
+    tour_data.validate_tour_data_scenario(config)
 
 
 def test_personal_code_uses_standard_target_selection_payload_structure():
     config = _load_yaml(SCENARIO_DIR / "personal_code.yaml")
 
-    assert (
-        generate_data.get_scenario_type(config)
-        == generate_data.SCENARIO_TYPE_PERSONAL_CODE
+    assert common.get_scenario_type(config) == common.SCENARIO_TYPE_PERSONAL_CODE
+    assert common.get_scenario_mode(config) == common.SCENARIO_MODE_UPDATE
+    assert common.resolve_selection_limit(config["selection"]["limit"], config) == len(
+        config["payload"]["personal_codes"]
     )
-    assert generate_data.get_scenario_mode(config) == generate_data.SCENARIO_MODE_UPDATE
-    assert generate_data.resolve_selection_limit(
-        config["selection"]["limit"], config
-    ) == len(config["payload"]["personal_codes"])
-    generate_data.validate_personal_code_scenario(config)
+    personal_code.validate_personal_code_scenario(config)
 
 
 def test_selection_filter_requires_supported_filter_type():
     with pytest.raises(ValueError, match="selection.filter.type"):
-        generate_data.resolve_selection_filter(
+        common.resolve_selection_filter(
             {"type": "contains", "attribute": "personalCode"}
         )
 
 
 def test_build_table_name_supports_shared_and_tour_scoped_tables():
-    assert generate_data.build_table_name("dev", "RiderProfile") == "dev-RiderProfile"
-    assert generate_data.build_table_name("dev", "CheckIn", tour_id="TOT-2026") == (
+    assert common.build_table_name("dev", "RiderProfile") == "dev-RiderProfile"
+    assert common.build_table_name("dev", "CheckIn", tour_id="TOT-2026") == (
         "dev-CheckIn-TOT-2026"
     )
 
@@ -96,11 +89,11 @@ def test_event_simulation_emits_registration_and_self_service_fields():
         ],
     }
 
-    item = generate_data.build_event_definition_item(event, 0)
-    occurrence, _ = generate_data.build_occurrence_item(
+    item = events_common.build_event_definition_item(event, 0)
+    occurrence, _ = events_common.build_occurrence_item(
         "EVT-REG",
         {"day_offset": 0, "seq": 1, "self_service_allowed": True},
-        generate_data.date.today(),
+        date.today(),
         False,
     )
 
@@ -116,7 +109,7 @@ def test_ride_simulation_emits_tour_ride_and_stage_policy_fields():
     # These private helpers hold the DynamoDB attribute mapping under test, so
     # they are exercised directly (scoped to this test only).
     # pylint: disable=protected-access
-    stage = generate_data._build_stage(
+    stage = tour_data._build_stage(
         {
             "type": "START",
             "name": "Start",
@@ -128,7 +121,7 @@ def test_ride_simulation_emits_tour_ride_and_stage_policy_fields():
         "08:00",
         "PLANNED",
     )
-    ride = generate_data._ride_to_dynamodb(
+    ride = tour_data._ride_to_dynamodb(
         {
             "ride_id": "RIDE001",
             "date": "2026-02-10",
@@ -174,28 +167,28 @@ def _registration_profiles(count, without_code=5):
 
 def _build_registration(config=None, existing=("R1", "R2")):
     config = config or _registration_config()
-    id_config = generate_data.resolve_id_sequence(None, config.get("id_sequence"))
-    return generate_data.build_tour_registration_data(
+    id_config = tour_registration.resolve_id_sequence(None, config.get("id_sequence"))
+    return tour_registration.build_tour_registration_data(
         config,
         _registration_profiles(80),
         list(existing),
         id_config,
-        generate_data.date(2026, 3, 10),
-        generate_data.random.Random(7),
+        date(2026, 3, 10),
+        random.Random(7),
     )
 
 
 def test_existing_scenarios_still_validate():
     for name in ("event_day0_registration.yaml", "event_baggage_handling.yaml"):
-        generate_data.validate_event_data_scenario(_load_yaml(SCENARIO_DIR / name))
-    generate_data.validate_tour_registration_scenario(_registration_config())
+        event_data.validate_event_data_scenario(_load_yaml(SCENARIO_DIR / name))
+    tour_registration.validate_tour_registration_scenario(_registration_config())
 
 
 def test_event_items_carry_dates():
     config = _load_yaml(SCENARIO_DIR / "event_day0_registration.yaml")
-    anchor = generate_data.date(2026, 3, 10)
-    item = generate_data.build_event_definition_item(config["events"][0], 1, anchor)
-    occurrence, _ = generate_data.build_occurrence_item(
+    anchor = date(2026, 3, 10)
+    item = events_common.build_event_definition_item(config["events"][0], 1, anchor)
+    occurrence, _ = events_common.build_occurrence_item(
         "EVT-DAY0", {"day_offset": 0, "end_day_offset": 2, "seq": 1}, anchor, False
     )
     assert (item["startDate"], item["endDate"]) == ("2026-03-10", "2026-03-10")
@@ -272,18 +265,18 @@ def test_registration_scenario_validation_errors():
     config = _registration_config()
     config["applicants"]["roommates"] = {"mutual_pairs": 40, "one_way": 0}
     with pytest.raises(ValueError, match="roommates"):
-        generate_data.validate_tour_registration_scenario(config)
+        tour_registration.validate_tour_registration_scenario(config)
     config = _registration_config()
     config["id_sequence"]["RIDER"]["prefix"] = "P"
     with pytest.raises(ValueError, match="prefixes"):
-        generate_data.validate_tour_registration_scenario(config)
+        tour_registration.validate_tour_registration_scenario(config)
 
 
 # ----------------------------------------------------------------------------
 # Tour registration: payments
 # ----------------------------------------------------------------------------
 
-NOW = generate_data.datetime(2026, 3, 10, 12, 0, tzinfo=generate_data.timezone.utc)
+NOW = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(name="table_env", autouse=True)
@@ -300,8 +293,8 @@ def _build_payments():
         config,
         data,
         SETTINGS_DEFAULTS,
-        generate_data.date(2026, 3, 10),
-        generate_data.random.Random(7),
+        date(2026, 3, 10),
+        random.Random(7),
         now=NOW,
     )
     return config, data, payments
@@ -328,7 +321,7 @@ def test_payment_on_a_set_status_activity_is_rejected():
         "description": "Confirmation",
     }
     with pytest.raises(ValueError, match="not allowed on SET_STATUS"):
-        generate_data.validate_tour_registration_scenario(config)
+        tour_registration.validate_tour_registration_scenario(config)
 
 
 @pytest.mark.parametrize(
@@ -344,14 +337,14 @@ def test_wrong_payment_mix_is_rejected(section, key, value, message):
     config = _registration_config()
     config["payments"][section][key] = value
     with pytest.raises(ValueError, match=message):
-        generate_data.validate_tour_registration_scenario(config)
+        tour_registration.validate_tour_registration_scenario(config)
 
 
 def test_payment_activities_need_a_payments_section():
     config = _registration_config()
     del config["payments"]
     with pytest.raises(ValueError, match="payments section is required"):
-        generate_data.validate_tour_registration_scenario(config)
+        tour_registration.validate_tour_registration_scenario(config)
 
 
 def test_every_fee_paid_applicant_has_a_paid_fee_order():
@@ -584,7 +577,7 @@ def test_guard_stops_the_run_before_any_write(
 ):
     fake = _ReadOnlyDynamo(mode)
     monkeypatch.setattr(
-        generate_data, "create_dynamodb_session", lambda region: (None, fake)
+        tour_registration, "create_dynamodb_session", lambda region: (None, fake)
     )
     args = SimpleNamespace(
         **{
@@ -596,7 +589,7 @@ def test_guard_stops_the_run_before_any_write(
         }
     )
     with pytest.raises(SystemExit) as stop:
-        generate_data.run_tour_registration_scenario(
+        tour_registration.run_tour_registration_scenario(
             args, _registration_config(), stack_name, None, 42
         )
     assert stop.value.code == 1
@@ -618,7 +611,7 @@ def test_guard_needs_the_payment_table_and_returns_the_settings():
         if "-Payment-" in name:
 
             def load():
-                raise generate_data.ClientError(
+                raise ClientError(
                     {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeTable"
                 )
 
@@ -628,3 +621,73 @@ def test_guard_needs_the_payment_table_and_returns_the_settings():
     fake.Table = missing
     with pytest.raises(tour_payments.PaymentGuardError, match="re-provision"):
         tour_payments.require_mock_stack(config, "dev", fake)
+
+
+# ----------------------------------------------------------------------------
+# --clean-only never loads, and --dry-run never deletes
+# ----------------------------------------------------------------------------
+
+
+def _clean_only_args():
+    return SimpleNamespace(
+        dry_run=False,
+        clean=False,
+        clean_only=True,
+        include_in_progress=False,
+        in_progress_only=False,
+    )
+
+
+def test_dry_run_with_clean_only_is_rejected(monkeypatch, capsys):
+    scenario = str(SCENARIO_DIR / "tour_registration.yaml")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["generate_data.py", "--scenario", scenario, "--dry-run", "--clean-only"],
+    )
+    monkeypatch.setattr(
+        generate_data,
+        "run_tour_registration_scenario",
+        lambda *_: pytest.fail("the scenario must not run"),
+    )
+    with pytest.raises(SystemExit) as stop:
+        generate_data.main()
+    assert stop.value.code == 2
+    assert "--dry-run cannot be combined with --clean-only" in capsys.readouterr().err
+
+
+def test_event_data_clean_only_cleans_the_events_and_loads_nothing(monkeypatch):
+    cleaned = []
+    monkeypatch.setattr(
+        event_data, "create_dynamodb_session", lambda region: (None, None)
+    )
+    monkeypatch.setattr(event_data, "fetch_tour", lambda *_: {"name": "Tour"})
+    monkeypatch.setattr(
+        event_data, "clean_event_data", lambda *args: cleaned.append(args[1:])
+    )
+    for name in ("fetch_tour_riders", "load_to_dynamodb"):
+        monkeypatch.setattr(
+            event_data, name, lambda *_, **__: pytest.fail("nothing is loaded")
+        )
+    config = _load_yaml(SCENARIO_DIR / "event_baggage_handling.yaml")
+
+    event_data.run_event_data_scenario(_clean_only_args(), config, "dev", None, 42)
+
+    event_ids = [event["event_id"] for event in config["events"]]
+    assert cleaned == [("dev", config["tour"]["tour_id"], event_ids)]
+
+
+def test_personal_code_clean_only_stops_without_touching_data(monkeypatch, caplog):
+    monkeypatch.setattr(
+        personal_code,
+        "create_dynamodb_session",
+        lambda region: pytest.fail("no data is read or written"),
+    )
+    config = _load_yaml(SCENARIO_DIR / "personal_code.yaml")
+
+    with pytest.raises(SystemExit) as stop:
+        personal_code.run_personal_code_scenario(
+            _clean_only_args(), config, "dev", None, 42
+        )
+    assert stop.value.code == 1
+    assert "nothing to clean" in caplog.text

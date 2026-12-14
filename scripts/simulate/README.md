@@ -70,7 +70,7 @@ python scripts/simulate/generate_data.py --scenario <path> [options]
 | `--scenario PATH` | **(Required)** Path to YAML scenario file |
 | `--dry-run` | Output JSON files to `--output-dir` instead of writing to DynamoDB |
 | `--clean` | Clean existing tour-specific table data before loading |
-| `--clean-only` | Only clean data, do not generate or load new data |
+| `--clean-only` | Only clean data, do not generate or load new data. Cannot be combined with `--dry-run`. What is cleaned depends on the scenario type, see [Cleaning only](#cleaning-only) |
 | `--region REGION` | AWS region (overrides scenario config) |
 | `--output-dir DIR` | Output directory for `--dry-run` (default: `scripts/simulate/output`) |
 | `--include-today-checkins` | Include today's ride check-ins (default behavior skips today's check-ins) |
@@ -110,6 +110,15 @@ python scripts/simulate/generate_data.py \
 python scripts/simulate/generate_data.py \
   --scenario scripts/simulate/scenarios/tot_2026.yaml --today-checkins-only
 ```
+
+### Cleaning only
+
+| Scenario type | `--clean-only` removes |
+|---|---|
+| `tour_data_generation` | The tour's `TourRider`, `Ride` and `CheckIn` items |
+| `event_data_generation` | The scenario's events with their occurrences, activity records and registrations. Hotels and room allocations are kept |
+| `tour_registration_generation` | See [Tour Registration Simulation Scenario](#tour-registration-simulation-scenario) |
+| `personal_code_update` | Nothing: the option is rejected, because codes already assigned are not removed |
 
 ### Logging
 
@@ -337,7 +346,7 @@ Field meanings:
 
 ## Event Engine Simulation Scenario
 
-The `event_data_generation` scenario type populates the generic Events engine ([design](../../docs/design/events.md)) with test data for any event you define — there is no hardcoded event, activity, or occurrence content in `generate_data.py`; everything comes from the scenario YAML. Two ready-to-use scenarios are provided:
+The `event_data_generation` scenario type populates the generic Events engine ([design](../../docs/design/events.md)) with test data for any event you define — there is no hardcoded event, activity, or occurrence content in the code (`event_data.py`); everything comes from the scenario YAML. Two ready-to-use scenarios are provided:
 
 - `scenarios/event_day0_registration.yaml` — a single Day 0 Registration event
 - `scenarios/event_baggage_handling.yaml` — linked Baggage Loading/Unloading events, plus hotels and room allocations
@@ -502,7 +511,7 @@ The tour fee and the add-ons are payment activities, and the [payments](../../do
 - the tour was provisioned, or re-provisioned, after that deployment, so `Payment-{tourId}` exists;
 - `AppConfig` `PAYMENT/SETTINGS.mode` is `MOCK`. Also set `enabled: true` there (management app, Payment settings) if the apps are to take payments afterwards.
 
-**Mode guard.** Before anything is written, also for `--dry-run` and `--clean-only`, the run checks that `payments.required_mode` is `MOCK`, the stack is not `prod`, the stored mode is `MOCK` and the `Payment` table exists. Otherwise it logs the reason and exits with an error. There is no variant of the scenario without payments.
+**Mode guard.** Before anything is written, in every run (load, `--dry-run` or `--clean-only`), the script checks that `payments.required_mode` is `MOCK`, the stack is not `prod`, the stored mode is `MOCK` and the `Payment` table exists. Otherwise it logs the reason and exits with an error. There is no variant of the scenario without payments.
 
 #### `payments` reference
 
@@ -610,8 +619,14 @@ If `options.update_tour_status` is true and `tour.target_status` is set, the scr
 ```
 scripts/simulate/
 ├── README.md                        # This file
-├── generate_data.py                 # Main data generation script
-├── tour_payments.py                 # Payment part of the tour registration scenario
+├── generate_data.py                 # Entry point: options, scenario file, dispatch
+├── common.py                        # Shared helpers: logging, DynamoDB, JSON output
+├── events_common.py                 # Event builders of the event and registration scenarios
+├── tour_data.py                     # tour_data_generation
+├── personal_code.py                 # personal_code_update
+├── event_data.py                    # event_data_generation
+├── tour_registration.py             # tour_registration_generation
+├── tour_payments.py                 # Payment part of tour registration
 ├── test_simulation_scenarios.py     # Scenario and generator tests
 ├── scenarios/                       # Scenario configuration files
 │   ├── tot_2026.yaml                # TOT-2026 tour scenario (tour_data_generation)
@@ -620,6 +635,8 @@ scripts/simulate/
 │   └── tour_registration.yaml       # Tour registration applicants (tour_registration_generation)
 └── output/                          # Dry-run JSON output (git-ignored)
 ```
+
+A scenario module may import `common` and `events_common`, never another scenario module. A new scenario type gets its own module and one branch in `generate_data.py`.
 
 ## Limitations
 
