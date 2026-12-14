@@ -42,29 +42,6 @@ def _books(bridge):
         bridge.Table("o-profiles").put_item(
             Item={"profileId": profile_id, "name": name}
         )
-    bridge.Table("o-reconciliation").delete()
-    bridge.create_table(
-        TableName="o-reconciliation",
-        KeySchema=[
-            {"AttributeName": "pk", "KeyType": "HASH"},
-            {"AttributeName": "sk", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": name, "AttributeType": "S"}
-            for name in ("pk", "sk", "gsi1pk", "gsi1sk")
-        ],
-        GlobalSecondaryIndexes=[
-            {
-                "IndexName": "TypeStatusIndex",
-                "KeySchema": [
-                    {"AttributeName": "gsi1pk", "KeyType": "HASH"},
-                    {"AttributeName": "gsi1sk", "KeyType": "RANGE"},
-                ],
-                "Projection": {"ProjectionType": "ALL"},
-            }
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
     for tour_id, key in ((TOUR, "1"), ("TOT-2028", "2")):
         bridge.Table("o-reconciliation").put_item(
             Item={

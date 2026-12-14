@@ -1,5 +1,5 @@
 # Data model
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 ## Table strategy
 
@@ -31,7 +31,7 @@ The payments nested stack (`stacks/payments/template.yaml`) owns two more shared
 
 | Resource | Key | Purpose |
 |---|---|---|
-| `PaymentLookup` | `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | Gateway reference lookups, poller work items, replay guards, idempotency, rate limits, job locks, mock gateway state |
+| `PaymentLookup` | `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | Gateway reference lookups, poller work items, successes waiting for a settlement, replay guards, idempotency, rate limits, job locks, mock gateway state |
 | `PaymentReconciliation` | `pk` + `sk`; GSI `TypeStatusIndex` (`gsi1pk`, `gsi1sk`); TTL `expiresAt` | Settlements, bank uploads and lines, exceptions; survives tour archive |
 | `<stack>-payments-data-<account>` (S3) | `bank-uploads/`, `settlement-reports/` | Bank statements and settlement reports; private, encrypted, objects expire after 8 years (2922 days) |
 
@@ -75,7 +75,7 @@ erDiagram
 
 `ORDER`, `ATTEMPT`, `REFUND`, `REVERSAL`, `TIMELINE` and `GUARD` are items of `Payment-{tourId}`; `LOOKUP` and `RECONCILIATION` are the shared tables above.
 
-Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt` and `paymentLockedActivityIds` (activities with an order, whose `payment` block can no longer change); activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The first order of an activity writes the lock; the completion bridge writes the record fields. A `GUARD` item holds `ownerOrderId` (one per participant and activity occurrence, or per participant of a request call), a cancelled request `cancelReason` and `cancelledBy`, a paid order `paidAttemptId`, a refunded one `refundSeq`, and a pending `ATTEMPT` holds the provider's `sessionPayload`. An offline `ATTEMPT` holds `offlineMethod`, `offlineReference` and `paidOn`. A `REFUND` holds `attemptId`, `mode`, `reason`, `requestedBy`, `reference`, `providerRefundRef`, `failureCode` and `sends` (provider requests made); a `REVERSAL` holds `attemptId`, `type`, `amountPaise` and `occurredAt`.
+Payments also adds fields to existing records: event activities may carry a `payment` block and the definition a `paymentLockedAt` and `paymentLockedActivityIds` (activities with an order, whose `payment` block can no longer change); activity records written by a payment have `method = PAYMENT` (offline payments `MANUAL`), `paymentOrderId` and possibly `lateCompletion`. The first order of an activity writes the lock; the completion bridge writes the record fields. A `GUARD` item holds `ownerOrderId` (one per participant and activity occurrence, or per participant of a request call), a cancelled request `cancelReason` and `cancelledBy`, a paid order `paidAttemptId`, a refunded one `refundSeq`, and a pending `ATTEMPT` holds the provider's `sessionPayload`. An offline `ATTEMPT` holds `offlineMethod`, `offlineReference` and `paidOn`. A `REFUND` holds `attemptId`, `mode`, `reason`, `requestedBy`, `reference`, `providerRefundRef`, `failureCode` and `sends` (provider requests made); a `REVERSAL` holds `attemptId`, `type`, `amountPaise` and `occurredAt`. A settled `ATTEMPT` or `REFUND` holds `settlementId` and `settlementStatus` (`SETTLED` or `AMOUNT_MISMATCH`).
 
 ## Provisioning and lifecycle
 

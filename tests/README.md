@@ -1,5 +1,5 @@
 # Test suite
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 The backend test suite uses pytest and moto to exercise Lambda handlers and shared modules with mocked AWS services. Tests do not require deployed AWS resources or AWS credentials.
 
@@ -89,6 +89,8 @@ pytest tests/ --cov=src --cov-report=html --cov-report=term
 | `test_payments_offline_requests.py` | Offline payments (record rules, late flag, online attempt in progress, idempotency) and payment requests (validation, repeats, expiry watch, cancel) |
 | `test_payments_mgmt_reads.py` | Management summary, order list filters, search and paging, order details and CSV export |
 | `test_payments_refunds.py` | Gateway and outside refunds (amount and mode rules, failure, retry, concurrency, idempotency), bank reversals and disputes |
+| `test_payments_poller.py` | Status poller: lock and interval, backoff, lost callbacks, refunds, poll limit, session and request expiry, metrics |
+| `test_payments_settlements.py` | Daily settlement fetch, line matching and mock fees, unknown, mismatched and missing cases, reads |
 | `test_payments_exceptions.py` | Exceptions raised once, listed with unmatched bank lines by permission, filtered, paged and resolved |
 | `test_payments_models.py` | `Payment` table items and sparse indexes |
 | `test_payments_mock_gateway.py` | Mock gateway: sessions, every outcome, signature round trip, refunds, settlement maths, prod refusal, simulate endpoint ownership and mode checks |

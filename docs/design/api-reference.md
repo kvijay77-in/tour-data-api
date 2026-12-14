@@ -1,5 +1,5 @@
 # API reference
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 [← Architecture](architecture.md)
 
@@ -452,7 +452,7 @@ All endpoints below require caller role `ADMINISTRATOR` and are backed by the ma
 
 #### Payments
 
-> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback; (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export; (phase B9) refunds and their retry, reversal events, and the exceptions list and resolve. All other payment endpoints and the tour archive check follow in phases B10–B13 of the payments backend plan. Design: [Payments](payments.md).
+> **Status: agreed contract, partly built, not yet deployed.** Built (phase B2): the config, settings, merchant and per-tour enable endpoints, and `paymentsEnabled` on tour responses; (phase B4) the mock simulate endpoint; (phase B6) the rider order, attempt and own-payment endpoints; (phase B7) the gateway callback; (phase B5) the event definition, record, bootstrap and progress [changes to existing APIs](#changes-to-existing-apis-for-payments); (phase B8) offline payments, payment requests and their cancel, and the management summary, order list, order details and export; (phase B9) refunds and their retry, reversal events, and the exceptions list and resolve; (phase B10) the status poller and the settlement list and details. All other payment endpoints and the tour archive check follow in phases B11–B13 of the payments backend plan. Design: [Payments](payments.md).
 
 ##### Base URLs
 
@@ -576,8 +576,8 @@ Exceptions and reconciliation (`PaymentsMgmtApi`):
 |---|---|---|---|---|
 | `GET /v1/payments/exceptions` | None | `tourId`, `type`, `status` (`OPEN` default, `RESOLVED`), `limit`, `nextToken` | None | `PAYMENT_VIEW`. Returns `{ exceptions, nextToken }`. `type`: `UNKNOWN_ATTEMPT`, `DUPLICATE_PAYMENT`, `OVERPAYMENT`, `LATE_COMPLETION`, `STATUS_NOT_APPLIED`, `REFUND_FAILED`, `REVERSAL`, `DISPUTE`, `SETTLEMENT_MISSING`, `SETTLEMENT_MISMATCH`, `SETTLEMENT_UNKNOWN`, `BANK_LINE_UNMATCHED`. `BANK_LINE_UNMATCHED` entries are listed only for callers with `PAYMENT_RECONCILE`, have a `lineId` and no `exceptionId`, and clear when the line is matched or ignored; they are left out when `tourId` is given or `status` is `RESOLVED`. Each entry is `{ exceptionId, type, status, tourId, orderId, details, createdAt, note, resolvedAt, resolvedBy }` (a bank line: `{ type, status, lineId, tourId, orderId, details { uploadId }, createdAt }`), newest first; `tourId` and `orderId` are `null` when the case belongs to no tour |
 | `POST /v1/payments/exceptions/{exceptionId}/resolve` | `exceptionId` | None | Required: `note` (1-500) | `PAYMENT_MANAGE`. `404 PAYMENT_EXCEPTION_NOT_FOUND`; `409 PAYMENT_STATE_CHANGED` when already resolved. Returns `{ exception }`. Resolving records the note; it moves no money |
-| `GET /v1/payments/settlements` | None | `from`, `to`, `status` (`UNMATCHED`, `SUGGESTED`, `MATCHED` bank match), `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ settlements, nextToken }` |
-| `GET /v1/payments/settlements/{settlementId}` | `settlementId` | None | None | `PAYMENT_RECONCILE`. Returns `{ settlement }` with `lines[]`; line `type` `PAYMENT`/`REFUND`, `result` `SETTLED`, `AMOUNT_MISMATCH` or `UNKNOWN` |
+| `GET /v1/payments/settlements` | None | `from`, `to`, `status` (`UNMATCHED`, `SUGGESTED`, `MATCHED` bank match), `limit`, `nextToken` | None | `PAYMENT_RECONCILE`. Returns `{ settlements, nextToken }`, the latest settlement `date` first. `from`/`to` are settlement dates (`YYYY-MM-DD`, inclusive) |
+| `GET /v1/payments/settlements/{settlementId}` | `settlementId` | None | None | `PAYMENT_RECONCILE`. Returns `{ settlement }` with `lines[]`; line `type` `PAYMENT`/`REFUND`, `result` `SETTLED`, `AMOUNT_MISMATCH` or `UNKNOWN`; a refund line has negative amounts, and an `UNKNOWN` line has `null` `tourId`, `orderId` and `attemptId`. `404 SETTLEMENT_NOT_FOUND` |
 | `GET /v1/payments/bank-formats` | None | None | None | `PAYMENT_RECONCILE`. Returns `{ formats }` |
 | `PUT /v1/payments/bank-formats/{formatId}` | `formatId` (`[A-Z0-9_-]{1,40}`) | None | Required: `headers {date, type, description, debit, credit}, headerRowIndex, delimiter, dateFormats[], decimalSeparator, referencePatterns, maxFileBytes` | `PAYMENT_RECONCILE`. Creates or replaces. `referencePatterns` is `{ utr, settlementId: { <provider>: pattern } }`; each pattern is a valid regular expression of at most 200 characters; `maxFileBytes` ≤ 5242880. Returns `{ format }` |
 | `POST /v1/payments/bank-uploads` | None | None | Required: `formatId, fileName, sha256` (hex) | `PAYMENT_RECONCILE`. `404 BANK_FORMAT_NOT_FOUND`; `409 BANK_FILE_DUPLICATE` when the file was already processed (`details.uploadId`). Returns `{ uploadId, uploadUrl, expiresAt }`; `PUT` the file with `Content-Type: text/csv` |
@@ -3930,7 +3930,7 @@ Response `200 OK`:
 }
 ```
 
-`details` holds the IDs the case refers to (`attemptId`, `refundId`, `reversalId`, `settlementId`) and, where useful, a normalised code.
+`details` holds the IDs the case refers to (`attemptId`, `refundId`, `reversalId`, `settlementId`, `providerRef`) and, where useful, a normalised code. An `UNKNOWN_ATTEMPT` with a `refundId` is a gateway refund the provider never finished; it stays `PENDING`.
 
 ##### Resolve Payment Exception
 

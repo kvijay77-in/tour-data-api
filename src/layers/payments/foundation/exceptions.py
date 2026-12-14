@@ -86,6 +86,11 @@ def open_count(tour_id: str) -> int:
     return len(_by_status(f"EXCEPTION#{OPEN}", tour_id))
 
 
+def open_count_of(kind: str) -> int:
+    """Open exceptions of one type, across all tours."""
+    return sum(item["type"] == kind for item in _by_status(f"EXCEPTION#{OPEN}"))
+
+
 def exception_id(
     kind: str, tour_id: Optional[str], order_id: Optional[str], subject: str
 ) -> str:

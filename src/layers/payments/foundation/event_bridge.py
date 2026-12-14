@@ -285,6 +285,9 @@ def _succeed(
                 {"attemptId": attempt_id},
             ),
             lookup.unwatch_attempt_op(attempt_id),
+            lookup.await_settlement_op(
+                tour_id, order_id, attempt_id, result.occurredAt
+            ),
             *_request_paid_ops(order, completion),
             *references,
             *completion.items,
@@ -397,16 +400,9 @@ def _fail(
     active = latest and order["status"] == OrderStatus.IN_PROGRESS.value
     from_status = to_status = None
     if active:
-        expires_at = order.get("expiresAt")
-        expired = expires_at and expires_at <= utc_now_iso()
+        move, target = records.end_in_progress_op(order)
         from_status = OrderStatus.IN_PROGRESS.value
-        to_status = (OrderStatus.EXPIRED if expired else OrderStatus.OPEN).value
-        move = records.order_move_op(
-            tour_id, order_id, OrderStatus.IN_PROGRESS, OrderStatus(to_status)
-        )
-        # Unchanged since read: no newer attempt was started meanwhile.
-        move["Update"]["ConditionExpression"] += " AND updatedAt = :read"
-        move["Update"]["ExpressionAttributeValues"][":read"] = order["updatedAt"]
+        to_status = target.value
         operations.append(move)
     details = {"attemptId": attempt_id}
     if result.failureCode:

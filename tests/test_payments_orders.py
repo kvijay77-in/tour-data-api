@@ -98,6 +98,29 @@ def get(order_id, sub="sub-b"):
     return _call(GET, sub, {"tourId": TOUR, "orderId": order_id})
 
 
+def _reconciliation_table(dynamodb):
+    keys = ("pk", "sk", "gsi1pk", "gsi1sk")
+    dynamodb.create_table(
+        TableName="o-reconciliation",
+        KeySchema=[
+            {"AttributeName": "pk", "KeyType": "HASH"},
+            {"AttributeName": "sk", "KeyType": "RANGE"},
+        ],
+        AttributeDefinitions=[{"AttributeName": k, "AttributeType": "S"} for k in keys],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "TypeStatusIndex",
+                "KeySchema": [
+                    {"AttributeName": "gsi1pk", "KeyType": "HASH"},
+                    {"AttributeName": "gsi1sk", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            }
+        ],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
 def _table(dynamodb, name, hash_key, range_key=None, index=False):
     keys = [(hash_key, "HASH")] + ([(range_key, "RANGE")] if range_key else [])
     attributes = [key for key, _ in keys]
@@ -199,7 +222,7 @@ def _world(monkeypatch, aws_credentials):
         _table(dynamodb, "o-links", "cognitoUserName")
         _table(dynamodb, "o-rider-tours", "profileId", "tourId")
         _table(dynamodb, "o-lookup", "refKey", index=True)
-        _table(dynamodb, "o-reconciliation", "pk", "sk")
+        _reconciliation_table(dynamodb)
         dynamodb.Table("o-app-config").put_item(
             Item={
                 "configType": "PAYMENT",

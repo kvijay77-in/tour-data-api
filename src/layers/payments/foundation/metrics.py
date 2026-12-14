@@ -9,6 +9,8 @@ import time
 
 NAMESPACE = "tour-data-api/Payments"
 CALLBACK_SIGNATURE_FAILURE = "PaymentCallbackSignatureFailure"
+PENDING_OLDER_THAN_30M = "PaymentsPendingOlderThan30m"
+UNKNOWN_ATTEMPTS = "PaymentsUnknownAttempts"
 
 
 def count(name: str, value: int = 1) -> None:

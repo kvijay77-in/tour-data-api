@@ -652,7 +652,7 @@ Resources:
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
+                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*', 'SETTLEWAIT#*']
             # UpdateItem locks the activity payment with its first order.
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:UpdateItem]
@@ -747,7 +747,7 @@ Resources:
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
+                  dynamodb:LeadingKeys: ['IDEM#*', 'RATE#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*', 'SETTLEWAIT#*']
             - Effect: Allow
               Action: dynamodb:GetItem
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
@@ -944,7 +944,7 @@ Resources:
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['IDEM#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*']
+                  dynamodb:LeadingKeys: ['IDEM#*', 'PORDER#*', 'WATCH#*', 'MOCK#*', 'UTR#*', 'PTXN#*', 'SETTLEWAIT#*']
             # Exceptions raised by a payment.
             - Effect: Allow
               Action: dynamodb:PutItem
@@ -1377,7 +1377,7 @@ Resources:
               Resource: !GetAtt PaymentLookupTable.Arn
               Condition:
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['PORDER#*', 'PREFUND#*', 'CBEVT#*', 'UTR#*', 'PTXN#*', 'WATCH#*']
+                  dynamodb:LeadingKeys: ['PORDER#*', 'PREFUND#*', 'CBEVT#*', 'UTR#*', 'PTXN#*', 'WATCH#*', 'SETTLEWAIT#*']
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
@@ -1432,6 +1432,263 @@ Resources:
             ApiId: !Ref PaymentCallbackApi
             Path: /v1/payments/callbacks/{provider}
             Method: POST
+
+  # Scheduled jobs: the status poller and the daily settlement fetch.
+
+  PaymentStatusPollerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: payment_status_poller.lambda_handler
+      Description: Check payments and refunds whose callback did not arrive
+      Timeout: 300
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            # Settings, poll delays and mock settings.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # The job lock, work items, references and mock state.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['JOB#*', 'WATCH#*', 'PORDER#*', 'PREFUND#*', 'UTR#*', 'PTXN#*', 'SETTLEWAIT#*', 'MOCK#*', 'MOCKREFUND#*']
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentLookupTable.Arn}/index/PendingIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [WATCH]
+            # Open unknown cases, for the metric.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['EXCEPTION#OPEN']
+            # The order, the activity record, the status and the notifications.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            # The activity record and the applicant status.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Event-*'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventOccurrence-*'
+            - Effect: Allow
+              Action: [dynamodb:Query, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-EventActivityLogs-*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourRider-*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-TourApplicant-*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TourMasterTableName}'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderToursTableName}'
+            # Exceptions raised by a payment.
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+            # Notifications of the payment and of the activity record.
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderProfileTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationRuleTableName}'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [NOTIFICATION]
+            - Effect: Allow
+              Action: dynamodb:BatchWriteItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${RiderNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MgmtNotificationTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Notification-*'
+
+  PaymentSettlementFetchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: payment_settlement_fetch.lambda_handler
+      Description: Fetch and match the gateway settlements once a day
+      Timeout: 300
+      Environment:
+        Variables:
+          PAYMENTS_DATA_BUCKET: !Ref PaymentsDataBucket
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AppConfigTableName}'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: [PAYMENT]
+            # The job lock, settlement and payment references, waiting successes, mock state.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+              Resource: !GetAtt PaymentLookupTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['JOB#*', 'SETTLEREF#*', 'PTXN#*', 'PREFUND#*', 'SETTLEWAIT#*', 'MOCK#*', 'MOCKREFUND#*']
+            # Waiting successes, and the mock's records of a day.
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentLookupTable.Arn}/index/PendingIndex'
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLE', 'MOCKDAY#*']
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ParentStackName}-Payment-*'
+            # Settlements, their lines and the cases they raise.
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#*', 'EXCEPTION#*']
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub '${PaymentsDataBucket.Arn}/settlement-reports/*'
+
+  # EventBridge Scheduler. One role that may only invoke the two jobs.
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !Sub 'arn:aws:iam::${AWS::AccountId}:policy/tour-data-api-${ParentStackName}-lambda-boundary'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: invoke-payment-jobs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt PaymentStatusPollerFunction.Arn
+                  - !GetAtt PaymentSettlementFetchFunction.Arn
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourManagement
+        - Key: ManagedBy
+          Value: SAM
+        - Key: feature
+          Value: payments
+
+  # Schedules cannot be tagged. The names match the deploy role's scope.
+  PaymentStatusPollerSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ParentStackName}-payments-status-poller'
+      Description: Every minute; the function decides whether a cycle is due
+      ScheduleExpression: rate(1 minute)
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt PaymentStatusPollerFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+
+  PaymentSettlementFetchSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${ParentStackName}-payments-settlement-fetch'
+      Description: Every hour; the function fetches once a day
+      ScheduleExpression: rate(1 hour)
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt PaymentSettlementFetchFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+
+  # Management: gateway settlements.
+
+  ListSettlementsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: list_settlements.lambda_handler
+      Description: List gateway settlements
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${PaymentReconciliationTable.Arn}/index/TypeStatusIndex'
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#UNMATCHED', 'SETTLEMENT#SUGGESTED', 'SETTLEMENT#MATCHED']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/settlements
+            Method: GET
+
+  GetSettlementFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../../src/functions/payments/
+      Handler: get_settlement.lambda_handler
+      Description: Get a settlement with its lines
+      Layers:
+        - !Ref CommonLayerArn
+        - !Ref PaymentsLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !GetAtt PaymentReconciliationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['SETTLEMENT#*']
+      Events:
+        HttpApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PaymentsMgmtApi
+            Path: /v1/payments/settlements/{settlementId}
+            Method: GET
 
   # Mock gateway only: drives a test payment (dev and test).
 

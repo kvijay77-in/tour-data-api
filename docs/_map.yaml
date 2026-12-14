@@ -278,6 +278,8 @@ entries:
         heading: "Offline payments and requests"
       - file: docs/design/payments.md
         heading: "Management reads"
+      - file: docs/design/payments.md
+        heading: "Status poller and settlements"
       - file: docs/design/tour-registration.md
         heading: "Paying the tour fee"
       - file: docs/design/api-reference.md

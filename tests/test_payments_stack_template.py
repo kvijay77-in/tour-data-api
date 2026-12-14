@@ -125,7 +125,7 @@ def test_routes_are_on_the_payment_apis():
         )
         for resource in PAYMENTS["Resources"].values()
         if resource["Type"] == "AWS::Serverless::Function"
-        for event in resource["Properties"]["Events"].values()
+        for event in resource["Properties"].get("Events", {}).values()
     }
     assert routes == {
         ("PaymentsRiderApi", "GET", "/v1/payments/config"),
@@ -170,6 +170,8 @@ def test_routes_are_on_the_payment_apis():
         ),
         ("PaymentsMgmtApi", "GET", "/v1/payments/exceptions"),
         ("PaymentsMgmtApi", "POST", "/v1/payments/exceptions/{exceptionId}/resolve"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/settlements"),
+        ("PaymentsMgmtApi", "GET", "/v1/payments/settlements/{settlementId}"),
     }
 
 
@@ -181,6 +183,7 @@ NOTIFYING = {
     "RecordOfflinePaymentFunction",
     "CreatePaymentRefundFunction",
     "RetryPaymentRefundFunction",
+    "PaymentStatusPollerFunction",
 }
 
 
@@ -203,3 +206,41 @@ def test_the_callback_api_is_public_throttled_and_bounded():
     }
     function = PAYMENTS["Resources"]["PaymentCallbackFunction"]["Properties"]
     assert function["ReservedConcurrentExecutions"] == 10
+
+
+def test_every_function_that_applies_a_success_may_await_its_settlement():
+    allowed = set()
+    for name, resource in PAYMENTS["Resources"].items():
+        for policy in resource.get("Properties", {}).get("Policies", []):
+            if "SETTLEWAIT#*" in str(_policy_statements(policy)):
+                allowed.add(name)
+    assert allowed == {
+        "CreatePaymentOrderFunction",
+        "CreatePaymentAttemptFunction",
+        "RecordOfflinePaymentFunction",
+        "PaymentCallbackFunction",
+        "PaymentStatusPollerFunction",
+        "PaymentSettlementFetchFunction",
+    }
+
+
+def test_the_scheduler_may_only_invoke_the_two_jobs():
+    resources = PAYMENTS["Resources"]
+    role = resources["SchedulerRole"]["Properties"]
+    assert role["PermissionsBoundary"].endswith("-lambda-boundary")
+    (policy,) = role["Policies"]
+    (statement,) = policy["PolicyDocument"]["Statement"]
+    assert statement["Action"] == "lambda:InvokeFunction"
+    assert statement["Resource"] == [
+        "PaymentStatusPollerFunction.Arn",
+        "PaymentSettlementFetchFunction.Arn",
+    ]
+    schedules = {
+        item["Properties"]["ScheduleExpression"]: item["Properties"]["Target"]
+        for item in resources.values()
+        if item["Type"] == "AWS::Scheduler::Schedule"
+    }
+    assert {key: target["Arn"] for key, target in schedules.items()} == {
+        "rate(1 minute)": "PaymentStatusPollerFunction.Arn",
+        "rate(1 hour)": "PaymentSettlementFetchFunction.Arn",
+    }

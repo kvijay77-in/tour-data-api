@@ -261,6 +261,19 @@ def _finish(
     return True
 
 
+def abandon(tour_id: str, refund: Record) -> bool:
+    """Fail a ``REQUESTED`` refund whose provider call never returned, so it can be
+    retried. ``False`` when it changed meanwhile.
+    """
+    return _finish(
+        tour_id,
+        refund,
+        RefundStatus.FAILED,
+        timeline.SYSTEM,
+        FailureCode.GATEWAY_ERROR.value,
+    )
+
+
 def _send(tour_id: str, adapter: GatewayPort, attempt: Record, refund: Record) -> None:
     """Ask the provider for a ``REQUESTED`` refund and store its answer.
 

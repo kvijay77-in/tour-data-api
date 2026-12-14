@@ -3,7 +3,7 @@
 Shared by the rider flows (``orders``, ``attempts``) and the completion bridge.
 """
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from botocore.exceptions import ClientError
 
@@ -181,3 +181,19 @@ def order_move_op(
             },
         }
     }
+
+
+def end_in_progress_op(order: Record) -> Tuple[store.Operation, OrderStatus]:
+    """``(write, new status)`` of an ``IN_PROGRESS`` order whose newest attempt has
+    ended: ``OPEN``, or ``EXPIRED`` for a request past its expiry.
+    """
+    expires_at = order.get("expiresAt")
+    expired = expires_at and expires_at <= utc_now_iso()
+    target = OrderStatus.EXPIRED if expired else OrderStatus.OPEN
+    move = order_move_op(
+        order["tourId"], order["orderId"], OrderStatus.IN_PROGRESS, target
+    )
+    # Unchanged since read: no newer attempt was started meanwhile.
+    move["Update"]["ConditionExpression"] += " AND updatedAt = :read"
+    move["Update"]["ExpressionAttributeValues"][":read"] = order["updatedAt"]
+    return move, target

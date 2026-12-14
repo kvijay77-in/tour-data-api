@@ -177,6 +177,15 @@ def settle_active(order: Record, attempt: Record) -> bool:
         and now.strftime(_TIME_FORMAT) < attempt["expiresAt"]
     ):
         return True
+    expire_session(order, attempt)
+    return False
+
+
+def expire_session(order: Record, attempt: Record) -> None:
+    """Give up a session the provider has not answered and reopen the order.
+
+    The attempt stays watched, so a late success is still found.
+    """
     _release(
         order,
         attempt,
@@ -185,7 +194,6 @@ def settle_active(order: Record, attempt: Record) -> bool:
         FailureCode.TIMEOUT.value,
         watched=True,
     )
-    return False
 
 
 def _expiry(order: Record, ttl_minutes: int) -> str:

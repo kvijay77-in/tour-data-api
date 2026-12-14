@@ -1,11 +1,11 @@
 # Payments design
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 [← Architecture](architecture.md)
 
 Backend design of the Payment feature. Requirements: [Payments requirements](../requirements/payments.md). HTTP contracts: [API reference](api-reference.md#payments).
 
-> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes) and the [exceptions list](#exceptions). There is no status poller yet: an online payment completes through its callback, and a gateway refund stays `PENDING` until the provider sends a refund callback (the mock sends none). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
+> **Status:** the contract, data model, state machines and switch rules on this page are agreed for implementation. Built so far: the nested stack with its rider and management APIs, the shared tables and data bucket, the `Payment` tour table, the [setup APIs](#setup-apis-and-configuration-storage), the [integration interface](#integration-interface), the [mock gateway](#mock-gateway), the [Event Engine changes](events.md#payment-activities), the rider [orders and attempts](#orders-and-attempts), the [callback API and completion bridge](#callbacks-and-completion), [offline payments and requests](#offline-payments-and-requests), the [management reads](#management-reads), [refunds](#refunds), [reversals and disputes](#reversals-and-disputes), the [exceptions list](#exceptions) and the [status poller and settlements](#status-poller-and-settlements). Sections listed in [Still to be written](#still-to-be-written) are added by the phases that build them.
 
 ## Modules and deployment
 
@@ -57,7 +57,7 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 | Store | Keys and indexes | Content |
 |---|---|---|
 | `Payment-{tourId}` (tour table) | PK `orderId`, SK `sk`: `ORDER`, `ATTEMPT#<attemptId>`, `REFUND#<refundId>`, `REVERSAL#<id>`, `EVT#<ts>#<seq>`. Guard items: PK `GUARD#<occurrenceId>#<activityId>#<participantId>` or `GUARD#REQUEST#<hash>`, SK `GUARD`. Sparse GSIs on `ORDER` items only: `ParticipantIndex` (`participantId`, `createdAt`), `StatusIndex` (`status`, `updatedAt`), `ActivityIndex` (`activityKey`, `participantId`) | Orders, attempts, refunds, reversals, timeline. A guard allows one order per participant, activity and occurrence, and one per participant of a repeated request |
-| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#`, `SETTLEREF#` references to `tourId`, `orderId` (8 years); `WATCH#ATTEMPT#`, `WATCH#REFUND#` and `WATCH#EXPIRY#` poller items; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
+| `PaymentLookup` (shared) | PK `refKey`; sparse GSI `PendingIndex` (`pendingShard`, `nextCheckAt`); TTL `expiresAt` | `PORDER#`, `PTXN#`, `PREFUND#`, `UTR#` references to `tourId`, `orderId` and `SETTLEREF#` to `settlementId` (8 years); `WATCH#ATTEMPT#`, `WATCH#REFUND#` and `WATCH#EXPIRY#` poller items; `SETTLEWAIT#` unsettled successes; `CBEVT#` callback replay guard (30 days); `IDEM#` idempotency (24 hours); `RATE#` rate limit; `JOB#` locks; `MOCK#`, `MOCKREFUND#` mock gateway state (30 days, see [Mock gateway](#mock-gateway)) |
 | `PaymentReconciliation` (shared) | PK `pk`, SK `sk`; GSI `TypeStatusIndex` (`gsi1pk` = `<TYPE>#<status>`, `gsi1sk`); TTL `expiresAt` | Settlements and lines, bank uploads and lines, file and line hashes, exceptions (with `tourId`/`orderId` when tour-related, so one list survives tour archive). Unmatched bank lines have `gsi1pk` `BANK_LINE#UNMATCHED` |
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
@@ -254,6 +254,7 @@ stateDiagram-v2
     PENDING --> FAILED
     PENDING --> EXPIRED: session timeout
     PENDING --> UNKNOWN: poll limit reached
+    EXPIRED --> UNKNOWN: still pending at the poll limit
     UNKNOWN --> SUCCESS
     UNKNOWN --> FAILED
     FAILED --> SUCCESS: late success
@@ -331,7 +332,7 @@ flowchart TD
 - **Stored with a pending attempt:** `sessionPayload` on the attempt, `PORDER#<provider>#<ref>`, and `WATCH#ATTEMPT#<attemptId>` (`pendingShard` `WATCH`, `nextCheckAt` after the first poll delay, `checks`).
 - **Idempotency:** `IDEM#<profileId>#<key>` holds a fingerprint of the request and, on success, its result. A failed request releases the key; an unfinished one can be taken over after 60 seconds.
 - **Rate limit:** `RATE#<profileId>#<window start>` counts order and attempt requests in fixed windows (`riderRateLimit`). Replays are not counted.
-- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `PAYMENT_SUCCEEDED`, `REQUEST_CANCELLED`, `REFUND_REQUESTED`, `REFUND_PENDING`, `REFUND_SUCCEEDED`, `REFUND_FAILED`, `REVERSAL_RECORDED`. `from`/`to` are order statuses; the actor is the `profileId`, a staff `sub`, `SYSTEM` or `GATEWAY`.
+- **Timeline types:** `ORDER_CREATED`, `ATTEMPT_CREATED`, `ATTEMPT_PENDING`, `ATTEMPT_FAILED`, `ATTEMPT_EXPIRED`, `ATTEMPT_RELEASED` (order reopened, attempt unchanged), `ATTEMPT_UNKNOWN`, `ORDER_EXPIRED`, `PAYMENT_SUCCEEDED`, `REQUEST_CANCELLED`, `REFUND_REQUESTED`, `REFUND_PENDING`, `REFUND_SUCCEEDED`, `REFUND_FAILED`, `REVERSAL_RECORDED`. `from`/`to` are order statuses; the actor is the `profileId`, a staff `sub`, `SYSTEM` or `GATEWAY`.
 - **My payments:** the tours come from `RiderTours`; each is read through `ParticipantIndex` under the caller's Rider ID and pre-registration ID, then filtered by `profileId`. Tours without a `Payment` table are skipped.
 
 ## Callbacks and completion
@@ -373,7 +374,7 @@ sequenceDiagram
 
 **Answers.** A result that cannot be applied (unknown reference, or an amount that differs from the attempt's) is logged, acknowledged with `200`, not remembered and changes nothing. A write that fails is `500`. A signature failure is logged without the signature and counted in the metric `PaymentCallbackSignatureFailure` (namespace `tour-data-api/Payments`, dimension `Stack`), written as an embedded metric format log line. A reversal that arrives before its payment's success is `500`, so it is sent again.
 
-**Success.** One `TransactWriteItems` writes the attempt (`SUCCESS`, `utr`, `maskedVpa`, `providerTxnRef`), the order, the `PTXN#` and `UTR#` references, the timeline entry, the removal of the poller's `WATCH#` item, any exception and, for an activity order, the record with the applicant status change. Notifications follow the commit.
+**Success.** One `TransactWriteItems` writes the attempt (`SUCCESS`, `utr`, `maskedVpa`, `providerTxnRef`), the order, the `PTXN#` and `UTR#` references, the timeline entry, the removal of the poller's `WATCH#` item, the `SETTLEWAIT#` item, any exception and, for an activity order, the record with the applicant status change. Notifications follow the commit.
 
 | Situation | Order | Activity record | Exception |
 |---|---|---|---|
@@ -518,6 +519,79 @@ A reversal that exceeds the attempt's amount, or has an unknown reference, is lo
 - **List:** one status at a time, newest first. Callers with `PAYMENT_RECONCILE` also see the unmatched bank lines (`gsi1pk` `BANK_LINE#UNMATCHED`) as `BANK_LINE_UNMATCHED`; they are not copied into exceptions and are left out when `tourId` is given.
 - **Resolve:** stores the note, the time and the staff `sub`, writes an audit line and moves no money.
 
+## Status poller and settlements
+
+Two scheduled jobs on EventBridge Scheduler, with one role that may only invoke them. Each decides for itself whether there is work, from `AppConfig`, so a changed setting needs no redeploy.
+
+| Handler (`src/functions/payments/`) | Schedule | Works when | Lock in `PaymentLookup` |
+|---|---|---|---|
+| `payment_status_poller` | every minute | `pollIntervalMinutes` has passed since the last cycle | `JOB#POLLER`, leased for the function timeout |
+| `payment_settlement_fetch` | every hour | it is past `settlementFetchHourIst` (IST) and today has not been fetched | `JOB#SETTLEMENT#<date>` |
+
+| Module (`foundation/`) | Holds |
+|---|---|
+| `poller` | Checks of attempts and refunds, the poll limit, request expiry, backlog metrics |
+| `settlements` | Daily fetch, line matching, missing successes, management reads |
+| `jobs` | Job locks |
+
+### Status poller
+
+It reads the `WATCH#` items of `PendingIndex` that are due, at most 100 per cycle, earliest first. A provider's answer is applied by the same functions as a callback's, and the attempt's own provider is asked, whatever the mode is now.
+
+```mermaid
+flowchart TD
+    W[due WATCH# item] --> K{kind}
+    K -- attempt --> Q[query_payment]
+    Q -- success, failed, expired --> A[apply as a callback<br/>and remove the item]
+    Q -- pending or no answer --> L{pollLimitHours<br/>since the attempt?}
+    L -- yes --> U[attempt UNKNOWN, order released,<br/>UNKNOWN_ATTEMPT]
+    L -- no --> S{pending and session over?}
+    S -- yes --> X[attempt EXPIRED, order OPEN] --> N[next check with backoff]
+    S -- no --> N
+    K -- refund --> R{refund status}
+    R -- REQUESTED over 60 s --> F[FAILED, REFUND_FAILED]
+    R -- PENDING --> QR[query_refund: apply,<br/>or check again]
+    QR -- limit reached --> UR[stays PENDING, UNKNOWN_ATTEMPT]
+    K -- request expiry --> E{order}
+    E -- IN_PROGRESS --> Q
+    E -- OPEN and past expiresAt --> EX[order EXPIRED]
+```
+
+- **Delays:** the next entry of `pollBackoffMinutes` after each check (the last one repeats), and never later than the limit.
+- **Session over:** the provider has answered `PENDING` and `expiresAt` has passed. The order is released so the rider can pay again, and the attempt stays watched. A provider that cannot be reached releases nothing.
+- **Limit:** an attempt with no final answer `pollLimitHours` after it was created is `UNKNOWN` and is no longer polled. A later callback can still complete or fail it.
+- **Refunds:** the limit counts from the last request to the provider. The refund stays `PENDING`, because failing it would allow a second payout; `details.refundId` identifies it in the case.
+- **Metrics:** every cycle writes `PaymentsPendingOlderThan30m` (watched attempts older than 30 minutes) and `PaymentsUnknownAttempts` (open `UNKNOWN_ATTEMPT` cases).
+
+### Settlements
+
+Every registered provider that is available is asked for the settlements of yesterday and today. Yesterday is read again for reports published after that day's run; a settlement already stored is skipped. The raw answer is saved as `settlement-reports/<provider>/<date>.json`.
+
+```mermaid
+flowchart TD
+    F[fetch_settlements] --> S[raw report to S3]
+    S --> I[settlement ID from SETTLEREF#]
+    I --> D{META stored?}
+    D -- yes --> SKIP[skip]
+    D -- no --> M[each line: PTXN# or PREFUND#]
+    M -- not found --> UN[result UNKNOWN<br/>SETTLEMENT_UNKNOWN]
+    M -- other amount --> MM[AMOUNT_MISMATCH<br/>SETTLEMENT_MISMATCH]
+    M -- same amount --> OK[SETTLED]
+    OK & MM --> P[settlementId, settlementStatus<br/>on the attempt or refund]
+    UN & P --> W[LINE# items, then META]
+    W --> MS[SETTLEWAIT# older than<br/>settlementMissingAfterDays:<br/>SETTLEMENT_MISSING]
+```
+
+- **Items:** `SETTLEMENT#<id>` of `PaymentReconciliation`, `META` and `LINE#<n>`. `META` is written last and has `gsi1pk` `SETTLEMENT#<bankMatchStatus>` (`UNMATCHED` until a bank statement confirms it), `gsi1sk` the settlement date.
+- **Missing successes:** every online success writes `SETTLEWAIT#<attemptId>` (`PendingIndex` shard `SETTLE`) in its own transaction; a settlement line removes it. They are judged only when every report of the run was read.
+- **Refunds:** a line for a refund held as `FAILED` is `SETTLED` and also raises `SETTLEMENT_MISMATCH`. A settlement never changes a payment or refund status.
+- **Failure:** the run raises, so it counts as a function error, and the next hour tries again.
+
+| Handler | Route (`PaymentsMgmtApi`) | Access |
+|---|---|---|
+| `list_settlements` | `GET /v1/payments/settlements` | `PAYMENT_RECONCILE` |
+| `get_settlement` | `GET /v1/payments/settlements/{settlementId}` | `PAYMENT_RECONCILE` |
+
 ## Activity payment flow
 
 ```mermaid
@@ -543,13 +617,12 @@ sequenceDiagram
     F-)App: notification after commit
 ```
 
-If the callback does not arrive, the status poller queries the provider and applies the result through the same functions.
+If the callback does not arrive, the [status poller](#status-poller) queries the provider and applies the result through the same functions.
 
 ## Still to be written
 
 | Section | Phase |
 |---|---|
-| Status poller and settlement reconciliation (with flowchart) | B10 |
 | Bank statement reconciliation (with flowchart) | B11 |
 | Security and operations | B14 |
 
@@ -571,3 +644,5 @@ The app plans (rider and management) still need to be checked against these; the
 | 10 | The requirements say a reversal marks the order as reversed, without covering a reversed duplicate payment | The order stays `PAID` while another successful payment covers it |
 | 11 | `paidPaise` after a reversal | The reversed amount is deducted, so refunds made before it can make `netPaise` negative |
 | 12 | A gateway refund whose provider call fails | `201` with the refund `FAILED` (not `502`), so a repeat of the request does not ask the provider again |
+| 13 | The requirements set the poll limit for attempts only | A refund still `PENDING` at the limit stays `PENDING`, is no longer polled and is raised as `UNKNOWN_ATTEMPT` |
+| 14 | A session that is over while the provider still says `PENDING` | The attempt is `EXPIRED` and the order reopened; it becomes `UNKNOWN` if there is still no final answer at the limit |

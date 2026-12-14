@@ -19,29 +19,6 @@ ADMIN = "ADMINISTRATOR"
 @pytest.fixture(name="cases")
 def _cases(world, monkeypatch):
     """Three open cases, one of them without a tour, and one unmatched bank line."""
-    world.Table("o-reconciliation").delete()
-    world.create_table(
-        TableName="o-reconciliation",
-        KeySchema=[
-            {"AttributeName": "pk", "KeyType": "HASH"},
-            {"AttributeName": "sk", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": name, "AttributeType": "S"}
-            for name in ("pk", "sk", "gsi1pk", "gsi1sk")
-        ],
-        GlobalSecondaryIndexes=[
-            {
-                "IndexName": "TypeStatusIndex",
-                "KeySchema": [
-                    {"AttributeName": "gsi1pk", "KeyType": "HASH"},
-                    {"AttributeName": "gsi1sk", "KeyType": "RANGE"},
-                ],
-                "Projection": {"ProjectionType": "ALL"},
-            }
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
     ids = {}
     with monkeypatch.context() as patch:
         for day, name, kind, tour_id, order_id in (

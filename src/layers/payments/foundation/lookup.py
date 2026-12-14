@@ -1,17 +1,20 @@
-"""``PaymentLookup`` items: provider references, poller work and the replay guard."""
+"""``PaymentLookup`` items: provider references, scheduled work and the replay guard."""
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from botocore.exceptions import ClientError
 
 from dynamodb_utils import get_table
+from models import utc_now_iso
 
 from foundation.store import Operation, lookup_table
 
 # ``PendingIndex`` shard of the status poller's work items. The mock gateway uses its
 # own ``MOCKDAY#`` shards in the same index.
 WATCH_SHARD = "WATCH"
+# Shard of the online successes that no settlement has listed yet.
+SETTLEMENT_SHARD = "SETTLE"
 # Payment records are kept for 8 years.
 RETENTION = timedelta(days=2922)
 # A provider repeats a callback for days at most.
@@ -118,6 +121,11 @@ def record_callback(provider: str, event_id: str) -> None:
             raise
 
 
+def provider_txn(provider: str, provider_txn_ref: str) -> Optional[Dict[str, Any]]:
+    """``{tourId, orderId, attemptId}`` of a provider's transaction reference."""
+    return _get(f"PTXN#{provider}#{provider_txn_ref}")
+
+
 def _watch_key(attempt_id: str) -> str:
     return f"WATCH#ATTEMPT#{attempt_id}"
 
@@ -135,6 +143,7 @@ def watch_attempt_op(
             "tourId": tour_id,
             "orderId": order_id,
             "attemptId": attempt_id,
+            "createdAt": utc_now_iso(),
             "checks": 0,
         }
     )
@@ -196,3 +205,88 @@ def watch_expiry_op(tour_id: str, order_id: str, expires_at: str) -> Operation:
 def unwatch_expiry_op(order_id: str) -> Operation:
     """Remove the expiry work item of a paid or cancelled request."""
     return _delete(_expiry_key(order_id))
+
+
+def work_items(shard: str, until: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Work items of a shard, the earliest first; ``until`` limits their time."""
+    query: Dict[str, Any] = {
+        "IndexName": "PendingIndex",
+        "KeyConditionExpression": "pendingShard = :shard",
+        "ExpressionAttributeValues": {":shard": shard},
+    }
+    if until:
+        query["KeyConditionExpression"] += " AND nextCheckAt <= :until"
+        query["ExpressionAttributeValues"][":until"] = until
+    items: List[Dict[str, Any]] = []
+    while True:
+        page = get_table("PAYMENT_LOOKUP_TABLE").query(**query)
+        items.extend(page["Items"])
+        if "LastEvaluatedKey" not in page:
+            return items
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def reschedule(ref_key: str, next_check_at: str, checks: int) -> None:
+    """Move a work item to its next check. A finished one is not brought back."""
+    try:
+        get_table("PAYMENT_LOOKUP_TABLE").update_item(
+            Key={"refKey": ref_key},
+            UpdateExpression="SET nextCheckAt = :next, checks = :checks",
+            ConditionExpression="attribute_exists(refKey)",
+            ExpressionAttributeValues={":next": next_check_at, ":checks": checks},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+
+def remove_work(ref_key: str) -> None:
+    """Delete a work item."""
+    get_table("PAYMENT_LOOKUP_TABLE").delete_item(Key={"refKey": ref_key})
+
+
+def _settlement_wait_key(attempt_id: str) -> str:
+    return f"SETTLEWAIT#{attempt_id}"
+
+
+def await_settlement_op(
+    tour_id: str, order_id: str, attempt_id: str, paid_at: str
+) -> Operation:
+    """``SETTLEWAIT#``: an online success that a settlement should list."""
+    return _put(
+        {
+            "refKey": _settlement_wait_key(attempt_id),
+            "pendingShard": SETTLEMENT_SHARD,
+            "nextCheckAt": paid_at,
+            "tourId": tour_id,
+            "orderId": order_id,
+            "attemptId": attempt_id,
+            "expiresAt": _expires_at(RETENTION),
+        }
+    )
+
+
+def settlement_listed(attempt_id: str) -> None:
+    """A settlement listed the success: nothing is missing."""
+    remove_work(_settlement_wait_key(attempt_id))
+
+
+def settlement_id(provider: str, provider_ref: str, proposed_id: str) -> str:
+    """``SETTLEREF#``: the platform's ID of a provider's settlement, kept on the
+    first ``proposed_id``, so a settlement fetched again is stored under the same one.
+    """
+    ref_key = f"SETTLEREF#{provider}#{provider_ref}"
+    try:
+        get_table("PAYMENT_LOOKUP_TABLE").put_item(
+            Item={
+                "refKey": ref_key,
+                "settlementId": proposed_id,
+                "expiresAt": _expires_at(RETENTION),
+            },
+            ConditionExpression="attribute_not_exists(refKey)",
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return _get(ref_key)["settlementId"]
+    return proposed_id

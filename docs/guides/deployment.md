@@ -1,5 +1,5 @@
 # Deployment Guide
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-14_
 
 [← Back to README](../README.md)
 
@@ -326,6 +326,7 @@ Creates or updates all required resources in your AWS account, then seeds the `A
 | DynamoDB Tables (shared) | 10 | RiderProfile, RiderTours, RiderCognitoUser, TourMaster, AppConfig, NotificationRule, RiderNotification, MgmtNotification, RiderPushDevice, MgmtPushDevice |
 | DynamoDB Tables (payments) | 2 | PaymentLookup, PaymentReconciliation |
 | S3 Buckets | 3 | Private rider photos, tour artifacts/uploads, and payment statements/reports |
+| EventBridge Scheduler schedules | 2 | Payment status poller (every minute) and settlement fetch (every hour), created by `PaymentsStack` |
 | SQS Queue (DLQ) | 1 | Push sender event-source failure destination |
 | SSM Parameters | 10 | Public app connection values under `/tour-data-api/<env>/mgmt/` and `/rider/` ([Client app configuration](../design/client-configuration.md)) |
 | IAM Roles | Multiple | Security permissions per function |
