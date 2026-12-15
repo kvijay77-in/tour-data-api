@@ -140,10 +140,15 @@ Conditions:
 Resources:
   # ============================================================================
   # COGNITO USER POOL (auto-created when CognitoUserPoolArn is not provided)
+  # All Cognito pools, app clients and groups are retained when removed from the
+  # stack or replaced: user accounts and passwords cannot be exported or restored.
+  # Removing a pool on purpose is a manual administrator step.
   # ============================================================================
 
   CognitoUserPool:
     Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       UserPoolName: !Sub '${AWS::StackName}-mgmt-users'
@@ -170,6 +175,8 @@ Resources:
 
   CognitoUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       ClientName: !Sub '${AWS::StackName}-app-client'
@@ -189,6 +196,8 @@ Resources:
 
   CognitoGroupAdministrator:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: ADMINISTRATOR
@@ -199,6 +208,8 @@ Resources:
 
   CognitoGroupSuperUser:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: SUPER_USER
@@ -209,6 +220,8 @@ Resources:
 
   CognitoGroupPitStop1User:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: PS_1_USER
@@ -219,6 +232,8 @@ Resources:
 
   CognitoGroupPitStop2User:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: PS_2_USER
@@ -229,6 +244,8 @@ Resources:
 
   CognitoGroupPitStop3User:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: PS_3_USER
@@ -239,6 +256,8 @@ Resources:
 
   CognitoGroupPitStop4User:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: PS_4_USER
@@ -249,6 +268,8 @@ Resources:
 
   CognitoGroupPitStop5User:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: PS_5_USER
@@ -259,6 +280,8 @@ Resources:
 
   CognitoGroupHotelStaff:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: HOTEL_STAFF
@@ -269,6 +292,8 @@ Resources:
 
   CognitoGroupGuest:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       GroupName: GUEST
@@ -285,6 +310,8 @@ Resources:
 
   CognitoRiderUserPool:
     Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       UserPoolName: !Sub '${AWS::StackName}-rider-users'
       AutoVerifiedAttributes:
@@ -311,6 +338,8 @@ Resources:
 
   CognitoRiderUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       ClientName: !Sub '${AWS::StackName}-rider-app-client'
       UserPoolId: !Ref CognitoRiderUserPool
@@ -322,6 +351,8 @@ Resources:
 
   CognitoRiderGroupRider:
     Type: AWS::Cognito::UserPoolGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       GroupName: RIDER
       Description: >
