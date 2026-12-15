@@ -10,8 +10,8 @@ Description: >
     - SAM artifacts bucket used by `sam deploy --s3-bucket` (no CreateBucket needed at deploy time)
     - Permissions boundary that caps every Lambda execution role created by template.yaml
     - Deploy managed policies (control plane only, scoped to the target stack's resource names)
-    - GitHubDeployRole   (optional) - assumed by GitHub Actions from ONE branch only
-    - TerminalDeployRole (optional) - assumed from a terminal by an admin-chosen principal
+    - GitHubDeployRole (optional): main -> prod, develop -> test, other branches -> dev
+    - TerminalDeployRole (optional, dev only): assumed by an admin-chosen principal
 
   The deploy roles can create/update the stack's infrastructure but cannot read or write
   application data (no item-level DynamoDB, no S3 object access, no Cognito user access),
@@ -41,10 +41,10 @@ Parameters:
   GitHubBranch:
     Type: String
     Default: ''
-    AllowedValues: ['', develop, main]
+    AllowedValues: ['', '*', develop, main]
     Description: >
-      Branch allowed to assume the GitHub deploy role (develop for dev, main for prod).
-      Leave empty to create no GitHub role (used for test).
+      Branch allowed to assume the GitHub deploy role: '*' for dev (any branch except develop
+      and main), develop for test, main for prod. Leave empty to create no GitHub role.
 
   OidcProviderArn:
     Type: String
@@ -58,8 +58,8 @@ Parameters:
     Type: String
     Default: ''
     Description: >
-      ARN of the IAM user or role allowed to assume the terminal deploy role.
-      Leave empty to create no terminal role (prod is deployed from GitHub only).
+      ARN of the IAM user or role allowed to assume the terminal deploy role. dev only:
+      test and prod are deployed from GitHub only, so it must be empty for them.
 
   TerminalRequireMfa:
     Type: String
@@ -71,20 +71,32 @@ Parameters:
 
 Rules:
   # GitHub branch <-> environment pairing is a security boundary: only `main` may reach prod,
-  # only `develop` may reach dev. Enforced by CloudFormation when the stack is created/updated.
+  # only `develop` may reach test, and dev is reached from any other branch. Only dev has a
+  # terminal role. Enforced by CloudFormation when the stack is created/updated.
   ProdOnlyFromMain:
     RuleCondition: !Equals [!Ref Environment, prod]
     Assertions:
       - Assert: !Or [!Equals [!Ref GitHubBranch, ''], !Equals [!Ref GitHubBranch, main]]
         AssertDescription: The prod GitHub deploy role may only be trusted from the main branch.
-  NonProdNeverFromMain:
-    RuleCondition: !Not [!Equals [!Ref Environment, prod]]
+  TestOnlyFromDevelop:
+    RuleCondition: !Equals [!Ref Environment, test]
     Assertions:
       - Assert: !Or [!Equals [!Ref GitHubBranch, ''], !Equals [!Ref GitHubBranch, develop]]
-        AssertDescription: Dev/test GitHub deploy roles may only be trusted from the develop branch.
+        AssertDescription: The test GitHub deploy role may only be trusted from the develop branch.
+  DevFromOtherBranches:
+    RuleCondition: !Equals [!Ref Environment, dev]
+    Assertions:
+      - Assert: !Or [!Equals [!Ref GitHubBranch, ''], !Equals [!Ref GitHubBranch, '*']]
+        AssertDescription: "The dev GitHub deploy role is trusted from any branch except develop and main (GitHubBranch='*')."
+  TerminalRoleOnlyForDev:
+    RuleCondition: !Not [!Equals [!Ref Environment, dev]]
+    Assertions:
+      - Assert: !Equals [!Ref TerminalPrincipalArn, '']
+        AssertDescription: test and prod are deployed from GitHub Actions only; leave TerminalPrincipalArn empty.
 
 Conditions:
   HasGitHubBranch: !Not [!Equals [!Ref GitHubBranch, '']]
+  TrustsOtherBranches: !Equals [!Ref GitHubBranch, '*']
   HasTerminalPrincipal: !Not [!Equals [!Ref TerminalPrincipalArn, '']]
   UseDefaultOidcProvider: !Equals [!Ref OidcProviderArn, '']
   TerminalRequiresMfa: !And
@@ -219,8 +231,11 @@ Resources:
             Resource:
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-artifacts-${AWS::AccountId}/*'
               - !Sub 'arn:${AWS::Partition}:s3:::${TargetStackName}-photos-${AWS::AccountId}/*'
-          # The management pool may be an existing pool (CognitoUserPoolArn), so pools are not
-          # name-scoped here; the per-function policies in template.yaml narrow this to one pool.
+          # Pool IDs are random and the management pool may be an existing pool (CognitoUserPoolArn),
+          # so pools are scoped by tag, not by name: only pools tagged with this environment, as the
+          # template's UserPoolTags do. dev and test share an account, so this keeps dev code (any
+          # branch) away from the test pools. An existing pool must carry the same two tags.
+          # The per-function policies in template.yaml narrow this further to one pool.
           - Sid: CognitoUserManagement
             Effect: Allow
             Action:
@@ -236,6 +251,10 @@ Resources:
               - cognito-idp:ListGroups
               - cognito-idp:ListUsers
             Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*'
+            Condition:
+              StringEquals:
+                'aws:ResourceTag/Project': tour-data-api
+                'aws:ResourceTag/Environment': !Ref Environment
           - Sid: ExpoTokenParameters
             Effect: Allow
             Action: ssm:GetParameter
@@ -653,15 +672,20 @@ Resources:
 
   # ============================================================================
   # GITHUB ACTIONS DEPLOY ROLE (only when GitHubBranch is set)
-  # Trust is pinned to ONE branch with StringEquals (no wildcards): develop -> dev, main -> prod.
-  # Workflow jobs must not use a GitHub `environment:` because that changes the `sub` claim.
+  # test and prod: trust is pinned to ONE branch with StringEquals (develop -> test, main -> prod).
+  # dev ('*'): any branch, but never develop or main (StringNotEquals), so those two branches can
+  # only ever reach their own environment. Tags and pull_request runs carry another `sub` and are
+  # not trusted. Workflow jobs must not use a GitHub `environment:` because that changes the `sub` claim.
   # ============================================================================
   GitHubDeployRole:
     Type: AWS::IAM::Role
     Condition: HasGitHubBranch
     Properties:
       RoleName: !Sub 'tour-data-api-github-deploy-${TargetStackName}'
-      Description: !Sub 'GitHub Actions (${GitHubOrg}/${GitHubRepo}, branch ${GitHubBranch}) deploys the ${TargetStackName} stack'
+      Description: !If
+        - TrustsOtherBranches
+        - !Sub 'GitHub Actions (${GitHubOrg}/${GitHubRepo}, any branch except develop and main) deploys the ${TargetStackName} stack'
+        - !Sub 'GitHub Actions (${GitHubOrg}/${GitHubRepo}, branch ${GitHubBranch}) deploys the ${TargetStackName} stack'
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -673,10 +697,19 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
                 - !Ref OidcProviderArn
             Action: sts:AssumeRoleWithWebIdentity
-            Condition:
-              StringEquals:
-                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/${GitHubBranch}'
+            Condition: !If
+              - TrustsOtherBranches
+              - StringEquals:
+                  'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                StringLike:
+                  'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/*'
+                StringNotEquals:
+                  'token.actions.githubusercontent.com:sub':
+                    - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/develop'
+                    - !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/main'
+              - StringEquals:
+                  'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                  'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubOrg}/${GitHubRepo}:ref:refs/heads/${GitHubBranch}'
       ManagedPolicyArns:
         - !Ref DeployPolicyCore
         - !Ref DeployPolicyCompute
@@ -691,8 +724,8 @@ Resources:
           Value: GitHub Actions deployment
 
   # ============================================================================
-  # TERMINAL DEPLOY ROLE (only when TerminalPrincipalArn is set)
-  # Same permissions as the GitHub role; for ad hoc deployments from a terminal.
+  # TERMINAL DEPLOY ROLE (only when TerminalPrincipalArn is set; dev only, see Rules)
+  # Same permissions as the GitHub role; for dev deployments from a terminal.
   # ============================================================================
   TerminalDeployRole:
     Type: AWS::IAM::Role
@@ -729,7 +762,7 @@ Resources:
 Outputs:
   GitHubDeployRoleArn:
     Condition: HasGitHubBranch
-    Description: Store as the GitHub Actions secret AWS_DEPLOY_ROLE_ARN_DEV (dev) or AWS_DEPLOY_ROLE_ARN_PROD (prod).
+    Description: Store as the GitHub Actions secret AWS_DEPLOY_ROLE_ARN_DEV (dev), AWS_DEPLOY_ROLE_ARN_TEST (test) or AWS_DEPLOY_ROLE_ARN_PROD (prod).
     Value: !GetAtt GitHubDeployRole.Arn
 
   TerminalDeployRoleArn:

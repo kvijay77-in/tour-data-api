@@ -54,7 +54,7 @@ Globals:
         ARTIFACTS_BUCKET: !Ref ArtifactsBucket
         MGMT_USER_POOL_ID: !If
           - CreateCognito
-          - !Ref CognitoUserPool
+          - !Ref MgmtUserPool
           - !Select [1, !Split ['/', !Select [5, !Split [':', !Ref CognitoUserPoolArn]]]]
         EXPO_TOKEN_PARAM_RIDER: !If
           - HasExpoTokenParamRider
@@ -143,9 +143,11 @@ Resources:
   # All Cognito pools, app clients and groups are retained when removed from the
   # stack or replaced: user accounts and passwords cannot be exported or restored.
   # Removing a pool on purpose is a manual administrator step.
+  # Do not rename these logical IDs: a rename makes CloudFormation create new,
+  # empty pools and leaves the existing ones (and their users) outside the stack.
   # ============================================================================
 
-  CognitoUserPool:
+  MgmtUserPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -173,14 +175,14 @@ Resources:
         Environment: !Ref Environment
         ManagedBy: SAM
 
-  CognitoUserPoolClient:
+  MgmtUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Condition: CreateCognito
     Properties:
       ClientName: !Sub '${AWS::StackName}-app-client'
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
       ExplicitAuthFlows:
         - ALLOW_USER_PASSWORD_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
@@ -194,7 +196,7 @@ Resources:
   # be managed outside this template.
   # ============================================================================
 
-  CognitoGroupAdministrator:
+  MgmtGroupAdministrator:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -204,9 +206,9 @@ Resources:
       Description: >
         Full administrative access: create/archive tours, manage rides,
         all check-ins (including manual), view all data.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupSuperUser:
+  MgmtGroupSuperUser:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -216,9 +218,9 @@ Resources:
       Description: >
         Elevated access: all check-ins (including manual),
         view all data except user management.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupPitStop1User:
+  MgmtGroupPitStop1User:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -228,9 +230,9 @@ Resources:
       Description: >
         Pit stop stage 1 access: regular PIT_STOP check-ins for stage 1,
         plus Quit Riding check-ins and read operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupPitStop2User:
+  MgmtGroupPitStop2User:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -240,9 +242,9 @@ Resources:
       Description: >
         Pit stop stage 2 access: regular PIT_STOP check-ins for stage 2,
         plus Quit Riding check-ins and read operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupPitStop3User:
+  MgmtGroupPitStop3User:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -252,9 +254,9 @@ Resources:
       Description: >
         Pit stop stage 3 access: regular PIT_STOP check-ins for stage 3,
         plus Quit Riding check-ins and read operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupPitStop4User:
+  MgmtGroupPitStop4User:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -264,9 +266,9 @@ Resources:
       Description: >
         Pit stop stage 4 access: regular PIT_STOP check-ins for stage 4,
         plus Quit Riding check-ins and read operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupPitStop5User:
+  MgmtGroupPitStop5User:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -276,9 +278,9 @@ Resources:
       Description: >
         Pit stop stage 5 access: regular PIT_STOP check-ins for stage 5,
         plus Quit Riding check-ins and read operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupHotelStaff:
+  MgmtGroupHotelStaff:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -288,9 +290,9 @@ Resources:
       Description: >
         Limited operational access: QR-scan check-ins and read operations.
         Cannot view dashboard or perform admin actions.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
-  CognitoGroupGuest:
+  MgmtGroupGuest:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -300,7 +302,7 @@ Resources:
       Description: >
         Read-only access: view tours, riders, and ride data.
         Cannot create check-ins or perform any write operations.
-      UserPoolId: !Ref CognitoUserPool
+      UserPoolId: !Ref MgmtUserPool
 
   # ============================================================================
   # COGNITO USER POOL - RIDER APP (dedicated, separate from tour-mgmt-app pool)
@@ -308,7 +310,7 @@ Resources:
   # A person can be both a rider and a tour organizer with separate identities.
   # ============================================================================
 
-  CognitoRiderUserPool:
+  RiderUserPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -336,20 +338,20 @@ Resources:
         Application: TourRiderApp
         ManagedBy: SAM
 
-  CognitoRiderUserPoolClient:
+  RiderUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
       ClientName: !Sub '${AWS::StackName}-rider-app-client'
-      UserPoolId: !Ref CognitoRiderUserPool
+      UserPoolId: !Ref RiderUserPool
       ExplicitAuthFlows:
         - ALLOW_USER_PASSWORD_AUTH
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
       GenerateSecret: false
 
-  CognitoRiderGroupRider:
+  RiderGroupRider:
     Type: AWS::Cognito::UserPoolGroup
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -358,7 +360,7 @@ Resources:
       Description: >
         Rider self-service access: manage own profile, register for tours,
         view ride info, notifications, and personal statistics.
-      UserPoolId: !Ref CognitoRiderUserPool
+      UserPoolId: !Ref RiderUserPool
 
   # ============================================================================
   # API GATEWAY HTTP API - TOUR MANAGEMENT APP
@@ -381,12 +383,12 @@ Resources:
             JwtConfiguration:
               issuer: !If
                 - CreateCognito
-                - !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPool}'
+                - !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${MgmtUserPool}'
                 - !Sub
                   - 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPoolId}'
                   - UserPoolId: !Select [1, !Split ['/', !Select [5, !Split [':', !Ref CognitoUserPoolArn]]]]
               audience:
-                - !If [CreateCognito, !Ref CognitoUserPoolClient, !Ref CognitoAppClientId]
+                - !If [CreateCognito, !Ref MgmtUserPoolClient, !Ref CognitoAppClientId]
       CorsConfiguration: !If
         - HasManagementWebOrigins
         - AllowOrigins: !Split [',', !Ref ManagementWebAllowedOrigins]
@@ -422,9 +424,9 @@ Resources:
           RiderCognitoAuthorizer:
             IdentitySource: $request.header.Authorization
             JwtConfiguration:
-              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoRiderUserPool}'
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${RiderUserPool}'
               audience:
-                - !Ref CognitoRiderUserPoolClient
+                - !Ref RiderUserPoolClient
       CorsConfiguration:
         AllowOrigins:
           - '*'  # TODO: Restrict to specific domains in production
@@ -3434,7 +3436,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3509,7 +3511,7 @@ Resources:
             - Effect: Allow
               Action: [cognito-idp:ListUsers]
               Resource:
-                - !If [CreateCognito, !GetAtt CognitoUserPool.Arn, !Ref CognitoUserPoolArn]
+                - !If [CreateCognito, !GetAtt MgmtUserPool.Arn, !Ref CognitoUserPoolArn]
       Events:
         HttpApi:
           Type: HttpApi
@@ -3560,7 +3562,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3588,7 +3590,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3619,7 +3621,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3646,7 +3648,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3673,7 +3675,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3700,7 +3702,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -3731,7 +3733,7 @@ Resources:
               Resource:
                 - !If
                   - CreateCognito
-                  - !GetAtt CognitoUserPool.Arn
+                  - !GetAtt MgmtUserPool.Arn
                   - !Ref CognitoUserPoolArn
       Events:
         HttpApi:
@@ -4975,7 +4977,7 @@ Resources:
       Tier: Standard
       Value: !If
         - CreateCognito
-        - !Ref CognitoUserPool
+        - !Ref MgmtUserPool
         - !Select [1, !Split ['/', !Select [5, !Split [':', !Ref CognitoUserPoolArn]]]]
       Tags:
         Project: tour-data-api
@@ -4990,7 +4992,7 @@ Resources:
       Description: Management Cognito app client ID (auto-created or CognitoAppClientId)
       Type: String
       Tier: Standard
-      Value: !If [CreateCognito, !Ref CognitoUserPoolClient, !Ref CognitoAppClientId]
+      Value: !If [CreateCognito, !Ref MgmtUserPoolClient, !Ref CognitoAppClientId]
       Tags:
         Project: tour-data-api
         Environment: !Ref Environment
@@ -5032,7 +5034,7 @@ Resources:
       Description: Rider Cognito user pool ID
       Type: String
       Tier: Standard
-      Value: !Ref CognitoRiderUserPool
+      Value: !Ref RiderUserPool
       Tags:
         Project: tour-data-api
         Environment: !Ref Environment
@@ -5046,7 +5048,7 @@ Resources:
       Description: Rider Cognito app client ID
       Type: String
       Tier: Standard
-      Value: !Ref CognitoRiderUserPoolClient
+      Value: !Ref RiderUserPoolClient
       Tags:
         Project: tour-data-api
         Environment: !Ref Environment
@@ -5121,17 +5123,17 @@ Outputs:
   CognitoUserPoolIdOutput:
     Condition: CreateCognito
     Description: Auto-created Cognito User Pool ID
-    Value: !Ref CognitoUserPool
+    Value: !Ref MgmtUserPool
 
   CognitoUserPoolArnOutput:
     Condition: CreateCognito
     Description: Auto-created Cognito User Pool ARN
-    Value: !GetAtt CognitoUserPool.Arn
+    Value: !GetAtt MgmtUserPool.Arn
 
   CognitoAppClientIdOutput:
     Condition: CreateCognito
     Description: Auto-created Cognito App Client ID (tour-mgmt-app)
-    Value: !Ref CognitoUserPoolClient
+    Value: !Ref MgmtUserPoolClient
 
   RiderApiEndpoint:
     Description: Rider App HTTP API endpoint URL
@@ -5143,12 +5145,12 @@ Outputs:
 
   CognitoRiderUserPoolIdOutput:
     Description: Cognito User Pool ID (tour-rider-app)
-    Value: !Ref CognitoRiderUserPool
+    Value: !Ref RiderUserPool
 
   CognitoRiderUserPoolArnOutput:
     Description: Cognito User Pool ARN (tour-rider-app)
-    Value: !GetAtt CognitoRiderUserPool.Arn
+    Value: !GetAtt RiderUserPool.Arn
 
   CognitoRiderAppClientIdOutput:
     Description: Cognito App Client ID (tour-rider-app)
-    Value: !Ref CognitoRiderUserPoolClient
+    Value: !Ref RiderUserPoolClient
