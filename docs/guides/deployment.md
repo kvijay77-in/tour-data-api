@@ -1,5 +1,5 @@
 # Deployment Guide
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-15_
 
 [← Back to README](../README.md)
 
@@ -33,11 +33,13 @@ Deployments use **least-privilege, short-lived AWS credentials** only — no sta
 
 | Environment | How it is deployed | Credentials |
 |---|---|---|
-| **dev** | GitHub Actions run on branch `develop`, or a terminal (`make deploy-dev`) | GitHub OIDC role (branch `develop` only) or terminal deploy role |
-| **test** | Terminal only, ad hoc (`make deploy-test`) | Terminal deploy role |
+| **dev** | GitHub Actions run on any branch except `develop` and `main`, or a terminal (`make deploy-dev`) | GitHub OIDC role (any branch except `develop` and `main`) or terminal deploy role |
+| **test** | GitHub Actions run on branch `develop` **only** | GitHub OIDC role (branch `develop` only) |
 | **prod** | GitHub Actions run on branch `main` **only** | GitHub OIDC role (branch `main` only), in the separate prod AWS account |
 
-The GitHub workflow is **manual** (*Run workflow*): there is no automatic deployment on merge, and the environment is not chosen by hand — it follows the branch. Production cannot be deployed from a terminal: `make deploy-env ENV=prod` refuses to run unless `CI=true`, which GitHub Actions sets automatically (this is a safeguard against mistakes; the real enforcement is the OIDC role trust policy).
+The GitHub workflow is **manual** (*Run workflow*): there is no automatic deployment on merge, and the environment is not chosen by hand — it follows the branch. `develop` is reserved for user testing (test) and `main` for production; developers deploy their feature branches to dev. Test and production cannot be deployed from a terminal: `make deploy-env ENV=test|prod` refuses to run unless `CI=true`, which GitHub Actions sets automatically (this is a safeguard against mistakes; the real enforcement is the OIDC role trust policy and the absence of a terminal role for test and prod).
+
+Dev is a single stack shared by all developers: the last branch deployed is what runs there. Coordinate dev deployments within the team.
 
 The workflow and the Makefile share the same commands, so what runs in CI can be reproduced locally:
 
@@ -49,7 +51,7 @@ The workflow and the Makefile share the same commands, so what runs in CI can be
 | Coverage summary (job summary) | `python -m coverage report` |
 | Install SAM CLI (latest version) | `make install-sam` |
 | Validate / build | `make validate`, `make build` |
-| Build, deploy and seed | `make deploy-env ENV=<dev\|prod>` |
+| Build, deploy and seed | `make deploy-env ENV=<dev\|test\|prod>` |
 
 ---
 
@@ -61,7 +63,8 @@ After the setup, the repository needs only these GitHub Actions secrets (role AR
 
 | Secret | Used for |
 |---|---|
-| `AWS_DEPLOY_ROLE_ARN_DEV` | Deployments of branch `develop` to dev |
+| `AWS_DEPLOY_ROLE_ARN_DEV` | Deployments of any branch except `develop` and `main` to dev |
+| `AWS_DEPLOY_ROLE_ARN_TEST` | Deployments of branch `develop` to test |
 | `AWS_DEPLOY_ROLE_ARN_PROD` | Deployments of branch `main` to prod |
 
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, their `_PROD` variants and `AWS_DEPLOY_ROLE_ARN` are no longer used and should be deleted.
@@ -76,9 +79,10 @@ After the setup, the repository needs only these GitHub Actions secrets (role AR
 2. In the left sidebar, click **CI/CD Pipeline**
 3. Click **Run workflow**
 4. Select the **branch** to deploy — there are no other options:
-   - `develop` → deploys to **dev**
    - `main` → deploys to **prod**
-   - any other branch (or a tag) is rejected in the first job with a clear message
+   - `develop` → deploys to **test**
+   - any other branch → deploys to **dev**
+   - a tag is rejected in the first job with a clear message
 5. Click the green **Run workflow** button to start
 
 ### Monitoring Progress
@@ -87,7 +91,7 @@ The pipeline runs these stages:
 
 | Stage | What It Does | Duration |
 |---|---|---|
-| **Resolve environment** | Maps the branch to the environment and deploy role, rejects other branches | seconds |
+| **Resolve environment** | Maps the branch to the environment and deploy role, rejects tags | seconds |
 | **Run Tests** | Code quality checks, linting, and automated unit tests | ~1-2 min |
 | **Build Application** | Validates the SAM template and builds the code | ~1-2 min |
 | **Deploy to [env]** | Builds, deploys to AWS, seeds `AppConfig`/`NotificationRule` defaults, prints the API endpoints | ~3-5 min |
@@ -100,26 +104,23 @@ After a successful deployment, the API endpoints appear in the job summary and t
 
 ## Deploying from Terminal
 
-For **dev** iteration and ad hoc **test** deployments. Production is deployed only through GitHub Actions on `main`.
+For **dev** only. Test is deployed only through GitHub Actions on `develop`, and production only through GitHub Actions on `main`.
 
 Terminal deployments use the least-privilege *terminal deploy role* created by the setup ([profile configuration](aws-deploy-access-setup.md#step-5-terminal-profile)) — not an administrator profile:
 
 ```bash
 # Dev: build, deploy, seed AppConfig and NotificationRule
 AWS_PROFILE=tour-data-api-dev-deploy make deploy-dev
-
-# Test: build, deploy, seed AppConfig and NotificationRule
-AWS_PROFILE=tour-data-api-test-deploy make deploy-test
 ```
 
 `make deploy` is an alias of `make deploy-dev`. The make targets look up your account ID and pass the stack's SAM artifacts bucket. If you run SAM directly, pass the bucket yourself (the config no longer uses `resolve_s3`):
 
 ```bash
 sam build
-sam deploy --config-env test --s3-bucket tour-data-api-sam-test-<account-id>
+sam deploy --config-env default --s3-bucket tour-data-api-sam-dev-<account-id>
 ```
 
-> **Prerequisites**: the deploy-access stack for that environment exists and your AWS CLI profile assumes its terminal role. See [AWS credentials and region](#aws-credentials-and-region). Deleting a stack (`make delete`) needs administrator credentials; the deploy roles cannot delete.
+> **Prerequisites**: the dev deploy-access stack exists and your AWS CLI profile assumes its terminal role. See [AWS credentials and region](#aws-credentials-and-region). Deleting a stack (`make delete`) needs administrator credentials; the deploy roles cannot delete.
 
 ---
 
@@ -129,8 +130,8 @@ Three independent environments, each with their own AWS resources, databases, an
 
 | Environment | Stack Name | Purpose |
 |---|---|---|
-| **dev** | `dev` | Development and experimentation |
-| **test** | `test` | Staging and pre-production verification |
+| **dev** | `dev` | Development and experimentation, deployed from feature branches. Dev app builds are made by developers (`expo-dev-client` or their own builds) |
+| **test** | `test` | User testing and pre-production verification, deployed from `develop`. The app builds published to the stores use test or prod |
 | **prod** | `prod` | Live production system used during tours |
 
 Each environment gets its own API URL:
@@ -152,7 +153,7 @@ aws sso login --profile <profile-name>
 aws sts get-caller-identity --profile <profile-name>
 ```
 
-For temporary credentials from an assumed role, set the returned `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in the current shell. Do not commit credentials or place secrets directly in command history. GitHub deployments use OIDC rather than long-lived keys. For terminal deployments of dev and test, use the profile that assumes the terminal deploy role ([setup](aws-deploy-access-setup.md#step-5-terminal-profile)); administrator credentials are only needed for the one-time setup and for deleting stacks.
+For temporary credentials from an assumed role, set the returned `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` in the current shell. Do not commit credentials or place secrets directly in command history. GitHub deployments use OIDC rather than long-lived keys. For terminal deployments of dev, use the profile that assumes the terminal deploy role ([setup](aws-deploy-access-setup.md#step-5-terminal-profile)); administrator credentials are only needed for the one-time setup and for deleting stacks.
 
 The AWS region is pinned to `ap-south-1` in `samconfig.toml` (all config-envs) and in the GitHub Actions workflow (`AWS_REGION`). Verify the active account before deployment.
 
@@ -199,6 +200,8 @@ The backend template owns both Cognito pools:
 
 - **Management pool** (`{stack}-mgmt-users`): used by management APIs. By default, SAM creates the pool and app client. `CognitoUserPoolArn` and `CognitoAppClientId` can instead point the management API at an existing pool/client.
 - **Rider pool** (`{stack}-rider-users`): created and managed by this backend for the Rider API. It has its own app client and the `RIDER` group.
+
+Pools, app clients and groups have `DeletionPolicy: Retain`: removing them from the template or deleting the stack leaves them, and their users, in place. Removing a pool is a manual administrator step. Do not rename their logical IDs (`MgmtUserPool`, `RiderUserPool` and so on): CloudFormation would create new, empty pools.
 
 When the management pool is created by this stack, it creates `ADMINISTRATOR`, `SUPER_USER`, `HOTEL_STAFF`, `GUEST`, and the initial pit-stop groups `PS_1_USER` through `PS_5_USER`. If you configure an existing management pool, its groups must be managed outside this template. Backend authorization accepts valid `PS_<n>_USER` names even when the numeric suffix is not one of the initial groups. Exact permission mappings are in [RBAC](../design/rbac.md).
 
@@ -447,7 +450,7 @@ Default parameter paths (when not overridden in SAM parameters):
 
 ### 2) Seed notification defaults (required for complete framework behavior)
 
-`make deploy`, `make deploy-dev`, `make deploy-test` and the GitHub Actions pipeline already run both seeds automatically after the deploy. Run them manually only when deploying with plain `sam deploy`. Both seeds are safe to re-run. The `AppConfig` seed is insert-only. The `NotificationRule` seed keeps existing rules unless the seed carries a newer `version` of a rule, which then overwrites the stored rule. The deploy roles may only `GetItem`/`PutItem` on `AppConfig` and `NotificationRule` for this purpose; seeding other tables needs different credentials.
+`make deploy`, `make deploy-dev` and the GitHub Actions pipeline already run both seeds automatically after the deploy. Run them manually only when deploying with plain `sam deploy`. Both seeds are safe to re-run. The `AppConfig` seed is insert-only. The `NotificationRule` seed keeps existing rules unless the seed carries a newer `version` of a rule, which then overwrites the stored rule. The deploy roles may only `GetItem`/`PutItem` on `AppConfig` and `NotificationRule` for this purpose; seeding other tables needs different credentials.
 
 ```bash
 make seed-app-config STACK_NAME=dev
@@ -640,7 +643,7 @@ The management API can use an existing management Cognito User Pool and App Clie
 parameter_overrides = "Environment=dev CognitoUserPoolArn=arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_AbCdEfGhI CognitoAppClientId=1a2b3c4d5e6f7g8h9i0j"
 ```
 
-When `CognitoUserPoolArn` is provided, SAM does not create the management pool or its app client. The rider pool and client are still created by this stack.
+When `CognitoUserPoolArn` is provided, SAM does not create the management pool or its app client. The rider pool and client are still created by this stack. The existing pool must carry the tags `Project=tour-data-api` and `Environment=<env>`: the Lambda permissions boundary only allows user administration on pools tagged with their own environment.
 
 ---
 
@@ -692,7 +695,7 @@ AWS couldn't create or update a resource.
 1. Check the error message in the deploy output
 2. Common causes:
    - **Missing permissions (`AccessDenied`)**: the deploy role is deliberately limited. See [Troubleshooting in the AWS Deploy Access Setup guide](aws-deploy-access-setup.md#troubleshooting); a new table, resource type or Lambda permission usually needs a deploy-access stack update first
-   - **Cannot assume the role**: the workflow was run on a branch other than `develop` (dev) or `main` (prod), or the role ARN secret is wrong
+   - **Cannot assume the role**: the role ARN secret is wrong or missing (`AWS_DEPLOY_ROLE_ARN_DEV`, `_TEST` or `_PROD`), or the role's deploy-access stack was not updated for the branch mapping (`GitHubBranch`)
    - **Resource limit**: Hit an AWS service limit — contact AWS support
    - **Region mismatch**: Region in `samconfig.toml` doesn't match AWS configuration
    - **Rollback failed**: deploy roles cannot delete resources, so an administrator must continue or clean up the rollback (see the setup guide's known limits)

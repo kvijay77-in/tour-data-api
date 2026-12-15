@@ -36,7 +36,7 @@ warm_containers = "EAGER"
 [default.local_start_lambda.parameters]
 warm_containers = "EAGER"
 
-# Test environment configuration
+# Test environment configuration (deployed from GitHub Actions on the develop branch only)
 [test]
 [test.global.parameters]
 stack_name = "test"
@@ -50,7 +50,7 @@ fail_on_empty_changeset = false
 # parameter_overrides = "Environment=test"
 parameter_overrides = "Environment=test"
 
-# Production environment configuration
+# Production environment configuration (deployed from GitHub Actions on the main branch only)
 [prod]
 [prod.global.parameters]
 stack_name = "prod"

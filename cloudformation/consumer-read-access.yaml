@@ -12,8 +12,8 @@ Description: >
   Creates:
     - ConfigReadRole - assumed by GitHub Actions in the app repository (OIDC). Trusted branches
       are fixed by environment:
-        prod -> main only
-        dev  -> develop and main (the app's Production build routes the store reviewer to dev)
+        prod      -> main only
+        test, dev -> develop and main (Production build routes the store reviewer to test)
 
   The role can only read parameters under /tour-data-api/<env>/<app>/. These hold public
   client configuration (API URL, Cognito pool and app client IDs, region); no secrets.
@@ -21,7 +21,7 @@ Description: >
 Parameters:
   Environment:
     Type: String
-    AllowedValues: [dev, prod]
+    AllowedValues: [dev, test, prod]
     Description: Tour Data API environment (stack name) whose parameters the role may read.
 
   ClientApp:
@@ -67,6 +67,8 @@ Conditions:
 Resources:
   # ============================================================================
   # GITHUB ACTIONS CONFIG READ ROLE
+  # App pipelines read test and prod. dev app builds are made by developers (expo-dev-client or
+  # local builds), so dev roles are optional.
   # Trust uses exact `sub` matches (no wildcards). App workflow jobs that assume this role must
   # not use a GitHub `environment:` because that changes the `sub` claim.
   # ============================================================================
@@ -123,7 +125,7 @@ Outputs:
   ConfigReadRoleArn:
     Description: >
       Give to the app repository team. Stored there as a GitHub Actions secret
-      (for example AWS_CONFIG_READ_ROLE_ARN_DEV / AWS_CONFIG_READ_ROLE_ARN_PROD).
+      (for example AWS_CONFIG_READ_ROLE_ARN_TEST / AWS_CONFIG_READ_ROLE_ARN_PROD).
     Value: !GetAtt ConfigReadRole.Arn
 
   ParameterPath:

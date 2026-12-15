@@ -1,5 +1,5 @@
 # Client app configuration handover
-_Last updated: 2026-11-16_
+_Last updated: 2026-12-15_
 
 ## Purpose
 
@@ -11,19 +11,19 @@ The values are public client configuration. They are bundled into the app binari
 
 ```mermaid
 flowchart LR
-    subgraph DEV[Non-prod AWS account]
-      DS[dev stack] --> DP["SSM /tour-data-api/dev/(mgmt, rider)/*"]
+    subgraph NONPROD[Non-prod AWS account]
+      TS[test stack] --> TP["SSM /tour-data-api/test/(mgmt, rider)/*"]
     end
     subgraph PROD[Prod AWS account]
       PS[prod stack] --> PP["SSM /tour-data-api/prod/(mgmt, rider)/*"]
     end
-    DP -->|read-only role, develop + main| APP[App repo GitHub Actions]
+    TP -->|read-only role, develop + main| APP[App repo GitHub Actions]
     PP -->|read-only role, main only| APP
     APP -->|EXPO_TOKEN| EAS[EAS environments]
 ```
 
 - `template.yaml` creates the parameters (`ClientConfig*Param` resources), so they are created, updated and deleted with the stack and always match it.
-- The app repository owns the mapping from parameters to its `EXPO_PUBLIC_*` variables and EAS environments, including the Production app's reviewer routing to dev. The backend does not know Expo variable names.
+- The app repository owns the mapping from parameters to its `EXPO_PUBLIC_*` variables and EAS environments, including the Production app's reviewer routing to test. The backend does not know Expo variable names.
 
 ## Parameter contract
 
@@ -41,26 +41,27 @@ Contract rules:
 - Paths and names are stable. Renaming or removing a parameter is a breaking change for the app repositories and must be agreed with them first.
 - Adding a parameter is non-breaking. Add it under the relevant `<app>` folder.
 - Values are public. Secrets (for example Expo push tokens under `/<env>/push/`) are never published under `/tour-data-api/`.
-- The `test` stack also publishes its parameters, but no app read access is defined for it.
+- The `dev` stack also publishes its parameters. App pipelines do not build for dev (developers use `expo-dev-client` or their own builds), so its read roles are optional.
 
 ## Access model
 
 | Role | Account | Reads | Trusted GitHub refs |
 |---|---|---|---|
-| `tour-data-api-mgmt-config-read-dev` | Non-prod | `/tour-data-api/dev/mgmt/*` | `tour-mgmt-app` `develop`, `main` |
+| `tour-data-api-mgmt-config-read-test` | Non-prod | `/tour-data-api/test/mgmt/*` | `tour-mgmt-app` `develop`, `main` |
 | `tour-data-api-mgmt-config-read-prod` | Prod | `/tour-data-api/prod/mgmt/*` | `tour-mgmt-app` `main` |
-| `tour-data-api-rider-config-read-dev` | Non-prod | `/tour-data-api/dev/rider/*` | `tour-rider-app` `develop`, `main` |
+| `tour-data-api-rider-config-read-test` | Non-prod | `/tour-data-api/test/rider/*` | `tour-rider-app` `develop`, `main` |
 | `tour-data-api-rider-config-read-prod` | Prod | `/tour-data-api/prod/rider/*` | `tour-rider-app` `main` |
+| `tour-data-api-<app>-config-read-dev` (optional) | Non-prod | `/tour-data-api/dev/<app>/*` | app repository `develop`, `main` |
 
 - The roles come from `cloudformation/consumer-read-access.yaml`, deployed manually by an administrator ([AWS Deploy Access Setup, Step 8](../guides/aws-deploy-access-setup.md#step-8-client-app-config-read-access)).
-- The dev roles also trust `main` because each app's Production package routes the store reviewer account to the dev backend, so the Production build needs dev values.
+- The test roles also trust `main` because each app's Production package routes the store reviewer account to the test backend, so the Production build needs test values.
 - The roles allow only `ssm:GetParameter`, `ssm:GetParameters` and `ssm:GetParametersByPath` on their folder. The deploy roles in `deploy-access.yaml` can write only under `/tour-data-api/<env>/`.
 - Trust uses exact `sub` matches, so app workflow jobs that assume these roles must not set a GitHub `environment:`.
 
 ## Operational notes
 
 - The values change only when the underlying resource is replaced (stack recreation, or a Cognito/API change that requires replacement). `EXPO_PUBLIC_*` values are fixed at build time, so installed apps keep the old values until a new build is released.
-- A dev change affects both app packages: the Dev package, and the Production package's reviewer routing.
+- A test change affects both store packages: the package built from `develop`, and the Production package's reviewer routing.
 - Standard SSM parameters have no storage charge. Reads by the app pipelines use the standard throughput at no additional charge.
 
 ## Related

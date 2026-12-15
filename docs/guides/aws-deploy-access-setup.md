@@ -1,5 +1,5 @@
 # AWS Deploy Access Setup
-_Last updated: 2026-11-24_
+_Last updated: 2026-12-15_
 
 [← Back to README](../README.md)
 
@@ -29,14 +29,15 @@ This guide is the **manual, one-time setup** of the AWS side of deployment: who 
 
 | Environment | Deployed from | AWS account | Role used |
 |---|---|---|---|
-| **dev** | GitHub Actions, run on branch `develop` or a terminal | non-prod | `tour-data-api-github-deploy-dev` or `tour-data-api-terminal-deploy-dev` |
-| **test** | Terminal only (ad hoc) | non-prod | `tour-data-api-terminal-deploy-test` |
+| **dev** | GitHub Actions, run on any branch except `develop` and `main`, or a terminal | non-prod | `tour-data-api-github-deploy-dev` or `tour-data-api-terminal-deploy-dev` |
+| **test** | GitHub Actions, run on branch `develop` only | non-prod | `tour-data-api-github-deploy-test` |
 | **prod** | GitHub Actions, run on branch `main` only | **separate prod account** | `tour-data-api-github-deploy-prod` |
 
-- The GitHub workflow is **manual** (`Run workflow`). The environment comes from the branch it is run on: `develop` → dev, `main` → prod. Any other branch is rejected. Nothing deploys on merge.
-- Each GitHub role trusts exactly one branch (`sub = repo:<org>/<repo>:ref:refs/heads/<branch>`, exact match). A run on `develop` cannot assume the prod role and a run on `main` cannot assume the dev role, even if the workflow file is edited.
+- The GitHub workflow is **manual** (`Run workflow`). The environment comes from the branch it is run on: `main` → prod, `develop` → test, any other branch → dev. Tags are rejected. Nothing deploys on merge.
+- The test and prod GitHub roles each trust exactly one branch (`sub = repo:<org>/<repo>:ref:refs/heads/<branch>`, exact match). The dev role trusts any branch of the repository **except** `develop` and `main`. A run on `develop` can only assume the test role and a run on `main` only the prod role, even if the workflow file is edited.
 - Deploy roles hold **control-plane permissions only**, scoped to the stack's resource names. They cannot read or write application data and cannot create an IAM role that is more powerful than the **permissions boundary** attached to every Lambda role.
-- Production is never deployed from a terminal: no terminal role exists in the prod account.
+- dev and test share the non-prod account. Every permission is scoped to the environment's own resources (`<env>-*` names, and the `Environment` tag for Cognito pools), so dev code from any branch cannot reach test resources.
+- Test and production are never deployed from a terminal: only dev has a terminal role (a built-in rule rejects `TerminalPrincipalArn` for test and prod).
 
 Each environment has one CloudFormation stack, `tour-data-api-deploy-access-<env>`, from [`cloudformation/deploy-access.yaml`](../../cloudformation/deploy-access.yaml):
 
@@ -46,13 +47,13 @@ Each environment has one CloudFormation stack, `tour-data-api-deploy-access-<env
 | `tour-data-api-<env>-lambda-boundary` policy | Permissions boundary for all Lambda roles (set by `Globals.Function.PermissionsBoundary` in `template.yaml`). |
 | `tour-data-api-<env>-deploy-core` / `-deploy-compute` policies | The deploy permissions (two policies to stay under the 6,144-character limit). |
 | `tour-data-api-github-deploy-<env>` role | Optional. Only when `GitHubBranch` is set. |
-| `tour-data-api-terminal-deploy-<env>` role | Optional. Only when `TerminalPrincipalArn` is set. |
+| `tour-data-api-terminal-deploy-<env>` role | Optional, dev only. Only when `TerminalPrincipalArn` is set. |
 
 Layout per account:
 
 | Account | Stacks |
 |---|---|
-| Non-prod | `tour-data-api-github-oidc` (only if no GitHub provider exists), `tour-data-api-deploy-access-dev`, `tour-data-api-deploy-access-test`, `tour-data-api-mgmt-config-read-dev`, `tour-data-api-rider-config-read-dev` |
+| Non-prod | `tour-data-api-github-oidc` (only if no GitHub provider exists), `tour-data-api-deploy-access-dev`, `tour-data-api-deploy-access-test`, `tour-data-api-mgmt-config-read-test`, `tour-data-api-rider-config-read-test` (optionally also the `-dev` read stacks) |
 | Prod | `tour-data-api-github-oidc` (only if no GitHub provider exists), `tour-data-api-deploy-access-prod`, `tour-data-api-mgmt-config-read-prod`, `tour-data-api-rider-config-read-prod` |
 
 The `*-config-read-*` stacks give the app repositories read-only access to the client configuration parameters ([Step 8](#step-8-client-app-config-read-access)).
@@ -89,7 +90,7 @@ Then protect both branches in GitHub → **Settings → Branches → Add branch 
 - Block force pushes and branch deletion.
 - Optionally restrict who can push.
 
-This matters: **whoever can change what is on `develop` or `main` can change what gets deployed** (and the code runs with the Lambda roles' permissions). Anyone with write access can press *Run workflow*, but only runs on these two branches can obtain AWS credentials.
+This matters: **whoever can change what is on `develop` or `main` can change what gets deployed to test or prod** (and the code runs with the Lambda roles' permissions). Anyone with write access can push a branch and press *Run workflow*: runs on other branches obtain the **dev** role only, and only runs on `develop` and `main` can obtain test and prod credentials.
 
 ## Step 2: GitHub OIDC provider
 
@@ -116,7 +117,7 @@ aws cloudformation deploy \
 
 Create one stack per environment, in the right account. `--capabilities CAPABILITY_NAMED_IAM` is required because the stack creates named IAM roles and policies.
 
-**Non-prod account – dev** (GitHub role for `develop` plus a terminal role):
+**Non-prod account – dev** (GitHub role for any branch except `develop` and `main`, plus a terminal role). Quote `'*'` so the shell does not expand it:
 
 ```bash
 aws cloudformation deploy \
@@ -125,12 +126,12 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
       TargetStackName=dev Environment=dev \
-      GitHubOrg=<org> GitHubRepo=tour-data-api GitHubBranch=develop \
+      GitHubOrg=<org> GitHubRepo=tour-data-api 'GitHubBranch=*' \
       TerminalPrincipalArn=<terminal-principal-arn> \
   --tags Project=tour-data-api Environment=dev ManagedBy=CloudFormation
 ```
 
-**Non-prod account – test** (terminal role only, no GitHub role):
+**Non-prod account – test** (GitHub role for `develop` only, **no** terminal role):
 
 ```bash
 aws cloudformation deploy \
@@ -139,8 +140,7 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
       TargetStackName=test Environment=test \
-      GitHubOrg=<org> GitHubRepo=tour-data-api \
-      TerminalPrincipalArn=<terminal-principal-arn> \
+      GitHubOrg=<org> GitHubRepo=tour-data-api GitHubBranch=develop \
   --tags Project=tour-data-api Environment=test ManagedBy=CloudFormation
 ```
 
@@ -161,8 +161,8 @@ Parameters worth knowing:
 
 | Parameter | Notes |
 |---|---|
-| `GitHubBranch` | `develop` (dev), `main` (prod) or empty (no GitHub role). A built-in rule rejects `main` for dev/test and `develop` for prod. |
-| `TerminalPrincipalArn` | IAM user or role allowed to assume the terminal role. Leave empty for prod. For an IAM Identity Center (SSO) role, give the role ARN **without** the `aws-reserved/sso.amazonaws.com/<region>/` path segment. |
+| `GitHubBranch` | `*` (dev: any branch except `develop` and `main`), `develop` (test), `main` (prod) or empty (no GitHub role). Built-in rules reject any other pairing. |
+| `TerminalPrincipalArn` | IAM user or role allowed to assume the terminal role. dev only: a built-in rule rejects it for test and prod. For an IAM Identity Center (SSO) role, give the role ARN **without** the `aws-reserved/sso.amazonaws.com/<region>/` path segment. |
 | `TerminalRequireMfa` | Default `true`: the terminal role can only be assumed with MFA. Set to `false` for Identity Center principals (MFA is then enforced at sign-in), because role-chained SSO sessions do not carry the MFA claim. |
 | `OidcProviderArn` | Leave empty (default provider ARN of the account). |
 
@@ -181,6 +181,7 @@ In GitHub → **Settings → Secrets and variables → Actions → New repositor
 | Secret | Value |
 |---|---|
 | `AWS_DEPLOY_ROLE_ARN_DEV` | `GitHubDeployRoleArn` output of `tour-data-api-deploy-access-dev` (non-prod account) |
+| `AWS_DEPLOY_ROLE_ARN_TEST` | `GitHubDeployRoleArn` output of `tour-data-api-deploy-access-test` (non-prod account) |
 | `AWS_DEPLOY_ROLE_ARN_PROD` | `GitHubDeployRoleArn` output of `tour-data-api-deploy-access-prod` (prod account) |
 
 Role ARNs are not secret credentials; they are stored as secrets only so the workflow can select one by name.
@@ -189,7 +190,7 @@ Then **delete** these old secrets if they exist: `AWS_DEPLOY_ROLE_ARN`, `AWS_ACC
 
 ## Step 5: Terminal profile
 
-For ad hoc test deployments and dev iteration, add a profile to `~/.aws/config` (use the `TerminalDeployRoleArn` output; `source_profile` is the profile of the principal you gave as `TerminalPrincipalArn`):
+For dev deployments from a terminal, add a profile to `~/.aws/config` (use the `TerminalDeployRoleArn` output; `source_profile` is the profile of the principal you gave as `TerminalPrincipalArn`):
 
 ```ini
 [profile tour-data-api-dev-deploy]
@@ -197,19 +198,13 @@ role_arn       = arn:aws:iam::<nonprod-account-id>:role/tour-data-api-terminal-d
 source_profile = <your-profile>
 mfa_serial     = arn:aws:iam::<nonprod-account-id>:mfa/<your-iam-user>   # omit if TerminalRequireMfa=false
 region         = ap-south-1
-
-[profile tour-data-api-test-deploy]
-role_arn       = arn:aws:iam::<nonprod-account-id>:role/tour-data-api-terminal-deploy-test
-source_profile = <your-profile>
-mfa_serial     = arn:aws:iam::<nonprod-account-id>:mfa/<your-iam-user>
-region         = ap-south-1
 ```
 
-Use it for a single command or a whole shell: `AWS_PROFILE=tour-data-api-test-deploy make deploy-test`.
+Use it for a single command or a whole shell: `AWS_PROFILE=tour-data-api-dev-deploy make deploy-dev`. Test and prod have no terminal role.
 
 ## Step 6: First deployment
 
-1. **New environment (no application stack yet).** Run the deployment normally (GitHub workflow, or `make deploy-dev` / `make deploy-test`). The roles create the stack, including every Lambda role with the boundary attached.
+1. **New environment (no application stack yet).** Run the deployment normally (GitHub workflow, or `make deploy-dev` for dev). The roles create the stack, including every Lambda role with the boundary attached.
 2. **Existing environment (stack already deployed with the old, boundary-less roles), e.g. the current dev and test stacks.** Run the first deployment that adds the boundary once with **administrator** credentials. The deploy roles are allowed to attach the boundary, but they may not change the policies of a role that does not carry it yet, and CloudFormation may update both in the same deployment:
 
    ```bash
@@ -218,9 +213,9 @@ Use it for a single command or a whole shell: `AWS_PROFILE=tour-data-api-test-de
    sam deploy --config-env default --s3-bucket tour-data-api-sam-dev-<nonprod-account-id> --profile <admin-profile>
    ```
 
-   (use `--config-env test` and `tour-data-api-sam-test-...` for test). Review the change set: besides any pending application changes, every `...Role` resource shows a `PermissionsBoundary` update. Subsequent deployments use the deploy roles.
+   Review the change set: besides any pending application changes, every `...Role` resource shows a `PermissionsBoundary` update. Subsequent deployments use the deploy roles.
 3. **The boundary policy must exist before the application stack is deployed.** That is why the deploy-access stacks (Step 3) come first.
-4. **Prod** is first deployed from GitHub: run the workflow on `main`. Review the dev/test results first.
+4. **Test** is deployed from GitHub: run the workflow on `develop`. **Prod** is first deployed from GitHub: run the workflow on `main`. Review the dev/test results first.
 
 ## Step 7: Retire the old access
 
@@ -292,12 +287,13 @@ The application stack publishes the apps' public connection values to SSM under 
 
 | Account | Stack | Reads | Trusted branches |
 |---|---|---|---|
-| Non-prod | `tour-data-api-mgmt-config-read-dev` | `/tour-data-api/dev/mgmt/*` | `tour-mgmt-app` `develop`, `main` |
-| Non-prod | `tour-data-api-rider-config-read-dev` | `/tour-data-api/dev/rider/*` | `tour-rider-app` `develop`, `main` |
+| Non-prod | `tour-data-api-mgmt-config-read-test` | `/tour-data-api/test/mgmt/*` | `tour-mgmt-app` `develop`, `main` |
+| Non-prod | `tour-data-api-rider-config-read-test` | `/tour-data-api/test/rider/*` | `tour-rider-app` `develop`, `main` |
+| Non-prod (optional) | `tour-data-api-mgmt-config-read-dev`, `tour-data-api-rider-config-read-dev` | `/tour-data-api/dev/<app>/*` | `develop`, `main` of the app repository |
 | Prod | `tour-data-api-mgmt-config-read-prod` | `/tour-data-api/prod/mgmt/*` | `tour-mgmt-app` `main` |
 | Prod | `tour-data-api-rider-config-read-prod` | `/tour-data-api/prod/rider/*` | `tour-rider-app` `main` |
 
-The trusted branches follow from `Environment` and cannot be overridden. The dev roles also trust `main` because each app's Production build routes the store reviewer to the dev backend. A rule rejects a `ClientApp` and `GitHubRepo` pair that do not match.
+The trusted branches follow from `Environment` and cannot be overridden. The test roles also trust `main` because each app's Production build routes the store reviewer to the test backend. App pipelines build only for test and prod; dev app builds are made by developers (`expo-dev-client` or their own builds), so the dev read roles are optional. A rule rejects a `ClientApp` and `GitHubRepo` pair that do not match.
 
 1. **Update the deploy-access stacks first.** The deploy roles need the `ClientConfigParameters` permission before the application stack can create the parameters. Re-run the Step 3 command for dev and test (non-prod account) and prod (prod account).
 2. **Deploy the application** as usual and confirm that the parameters exist:
@@ -307,41 +303,42 @@ The trusted branches follow from `Environment` and cannot be overridden. The dev
      --query "Parameters[].[Name,Value]" --output table
    ```
 
-3. **Create the read roles** with administrator credentials. Example for the management app in the non-prod account; change `ClientApp`/`GitHubRepo` (`rider`/`tour-rider-app`) and `Environment` (`prod`, in the prod account) for the others:
+3. **Create the read roles** with administrator credentials. Example for the management app and test in the non-prod account; change `ClientApp`/`GitHubRepo` (`rider`/`tour-rider-app`) and `Environment` (`prod`, in the prod account) for the others:
 
    ```bash
    aws cloudformation deploy \
      --template-file cloudformation/consumer-read-access.yaml \
-     --stack-name tour-data-api-mgmt-config-read-dev \
+     --stack-name tour-data-api-mgmt-config-read-test \
      --capabilities CAPABILITY_NAMED_IAM \
      --parameter-overrides \
-         Environment=dev ClientApp=mgmt \
+         Environment=test ClientApp=mgmt \
          GitHubOrg=<org> GitHubRepo=tour-mgmt-app \
-     --tags Project=tour-data-api Environment=dev ManagedBy=CloudFormation
+     --tags Project=tour-data-api Environment=test ManagedBy=CloudFormation
    ```
 
-4. **Hand over the role ARNs** (`ConfigReadRoleArn` output) to the app teams. Each app repository stores the dev and prod ARNs as its own GitHub Actions secrets. The GitHub OIDC provider from Step 2 is shared, so the app repositories need no other AWS setup for this.
+4. **Hand over the role ARNs** (`ConfigReadRoleArn` output) to the app teams. Each app repository stores the test and prod ARNs as its own GitHub Actions secrets. The GitHub OIDC provider from Step 2 is shared, so the app repositories need no other AWS setup for this.
 
 ---
 
 ## Verification
 
-Run these after setup. Use the terminal profile from Step 5 (it has the same permissions as the GitHub role). All "denied" commands must fail with `AccessDenied`.
+Run these after setup. Use the dev terminal profile from Step 5 (it has the same permissions as the GitHub role). All "denied" commands must fail with `AccessDenied`.
 
 | # | Check | Expected |
 |---|---|---|
-| 1 | Run the workflow on a feature branch | Fails in **Resolve environment** with a clear message |
-| 2 | Run the workflow on `develop` | Tests, build, deploy to dev, seed, and endpoints printed |
+| 1 | Run the workflow on a feature branch | Tests, build, deploy to **dev**, seed, and endpoints printed |
+| 2 | Run the workflow on `develop` | Tests, build, deploy to **test**, seed, and endpoints printed |
 | 3 | `aws dynamodb scan --table-name dev-RiderProfile --profile tour-data-api-dev-deploy` | **Denied** (no item-level access) |
 | 4 | `aws dynamodb get-item --table-name dev-AppConfig --key '{"configType":{"S":"x"},"configId":{"S":"x"}}' --profile tour-data-api-dev-deploy` | **Allowed** (seeding exception; returns no item) |
 | 5 | `aws s3 cp s3://dev-photos-<nonprod-account-id>/anything - --profile tour-data-api-dev-deploy` | **Denied** (no object access) |
 | 6 | `aws iam create-role --role-name dev-test-role --assume-role-policy-document file://trust.json --profile tour-data-api-dev-deploy` | **Denied** (no permissions boundary) |
 | 7 | `aws iam delete-role-permissions-boundary --role-name <any dev Lambda role> --profile tour-data-api-dev-deploy` | **Denied** (explicit deny) |
 | 8 | `aws cloudformation delete-stack --stack-name dev --profile tour-data-api-dev-deploy` | **Denied** |
-| 9 | `AWS_PROFILE=tour-data-api-test-deploy make deploy-test` | Succeeds |
+| 9 | `make deploy-env ENV=test` from a terminal | Refused by the Makefile (test is deployed from GitHub Actions only); no `tour-data-api-terminal-deploy-test` role exists |
 | 10 | `curl <ApiEndpoint>/v1/tours` | `401` (API is up, authentication required) |
 | 11 | Provision one tour in dev (`make provision-tour ...`, or `POST /v1/tours` with `"provisioning": true`) | Succeeds: the boundary does not block runtime table creation |
-| 12 | Prod, later: run the workflow on `main` | Deploys to prod. Confirm the prod role cannot be assumed from `develop` and the dev role not from `main` (a run that picks the wrong secret fails at *Configure AWS credentials*). |
+| 12 | Prod, later: run the workflow on `main` | Deploys to prod. Confirm the prod role cannot be assumed from `develop`, the test role not from a feature branch, and the dev role not from `develop` or `main` (a run that picks the wrong secret fails at *Configure AWS credentials*). |
+| 13 | `aws iam get-policy-version` on `tour-data-api-dev-lambda-boundary` (default version) | Statement `CognitoUserManagement` carries the `aws:ResourceTag/Environment` = `dev` condition, so dev functions cannot administer the test pools |
 
 `trust.json` for check 6 can be any valid trust policy. No role is created if the check behaves as expected; delete it if it is.
 
@@ -364,7 +361,7 @@ All permissions are limited to the target stack's resource names (`<env>-*`), th
 | SSM | Create, update, tag and delete parameters under `/tour-data-api/<env>/` (client app configuration, public values) | Everything else, including the Expo token parameters under `/<env>/` |
 | KMS, CloudWatch Logs | – | Everything |
 
-The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets, Cognito user administration, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
+The boundary (`tour-data-api-<env>-lambda-boundary`) is the ceiling for Lambda roles: logs for `/aws/lambda/<env>-*`, DynamoDB data and tour-table provisioning on `<env>-*` tables, S3 object access on the two application buckets, Cognito user administration on pools tagged `Project=tour-data-api` and `Environment=<env>` only, `ssm:GetParameter` on `/<env>/*`, `kms:Decrypt` via SSM, SQS send to the dead-letter queue, and Lambda event-source-mapping and invoke permissions for `<env>-*` functions. A role's effective permissions are its own policies intersected with this boundary.
 
 > A custom `ExpoTokenParamRider` / `ExpoTokenParamMgmt` outside `/<env>/` is blocked by the boundary. Keep Expo token parameters under `/<env>/`, or extend the boundary.
 
@@ -386,7 +383,7 @@ The policies list resources and actions explicitly. Update the matching `deploy-
 
 ## Known limits and residual risk
 
-- **Deploying is code execution.** A run of the workflow ships whatever is on `develop`/`main`, and that code executes with the Lambda roles' permissions (data access, up to the boundary). The deploy role cannot read data itself, but protecting the two branches (Step 1) is what protects the data. Deploy roles can also create a Lambda role with an arbitrary trust policy as long as it carries the boundary, so the boundary — not the deploy policy — is the real ceiling.
+- **Deploying is code execution.** A run of the workflow ships whatever is on the branch it runs on, and that code executes with the Lambda roles' permissions (data access, up to the boundary). The deploy role cannot read data itself, but protecting `develop` and `main` (Step 1) is what protects the test and prod data. Any branch can be deployed to dev, so dev data is reachable by anyone with write access to the repository; keep real personal data out of dev. Deploy roles can also create a Lambda role with an arbitrary trust policy as long as it carries the boundary, so the boundary — not the deploy policy — is the real ceiling.
 - **Deploy roles cannot delete tables, buckets, user pools or stacks.** A failed first deployment, or an update that fails after creating a new table or bucket, leaves CloudFormation unable to roll that resource back (`ROLLBACK_FAILED` / `UPDATE_ROLLBACK_FAILED`). An administrator must continue the rollback or delete the stack (also required to remove the stack deliberately: `make delete` with admin credentials). This is by design.
 - **The SAM artifacts bucket expires objects after 30 days.** If an update fails and CloudFormation has to roll back Lambda code that was last deployed more than 30 days ago, the old package is gone and the rollback can fail; redeploy a fixed version instead. Raise `ExpirationInDays` in `deploy-access.yaml` if that is a concern (cost is negligible).
 - **Existing roles must carry the boundary before the deploy roles can modify them** (Step 6).
@@ -410,7 +407,7 @@ aws cloudtrail lookup-events --max-results 100 \
 Change `iam.amazonaws.com` to the service in question (`dynamodb`, `lambda`, `cognito-idp`, ...). Then decide: if the call is legitimate, add it to the right place in `deploy-access.yaml` (see [Keeping the policies in sync](#keeping-the-policies-in-sync)) and update the stack.
 
 **`sts:AssumeRoleWithWebIdentity` / "Not authorized to perform sts:AssumeRoleWithWebIdentity".**
-- The workflow ran on a branch other than the role's branch (`develop` for dev, `main` for prod).
+- The workflow ran on a branch the role does not trust (dev: any branch except `develop` and `main`; test: `develop`; prod: `main`), or the deploy-access stack still has the old `GitHubBranch` value.
 - The secret holds the wrong role ARN (a dev ARN in `AWS_DEPLOY_ROLE_ARN_PROD`, or the role is in another account).
 - The job uses `environment:`, which changes the `sub` claim.
 - The repository name or organization in the stack parameters does not match (`GitHubOrg`, `GitHubRepo`; they are case sensitive).
@@ -419,7 +416,7 @@ Change `iam.amazonaws.com` to the service in question (`dynamodb`, `lambda`, `co
 
 **`AccessDenied` on `iam:CreateRole` / `iam:PutRolePolicy`.** The role carries no boundary. For existing stacks, run the one-time administrator deployment from [Step 6](#step-6-first-deployment). For new roles, check that `Globals.Function.PermissionsBoundary` in `template.yaml` points to `tour-data-api-<stack>-lambda-boundary` and that the deploy-access stack for that environment exists in the same account.
 
-**Lambda `AccessDeniedException` at runtime after a deployment.** The function role is allowed the action, but the boundary is not. Compare the action in the function's policy with `LambdaPermissionsBoundary` and update the deploy-access stack.
+**Lambda `AccessDeniedException` at runtime after a deployment.** The function role is allowed the action, but the boundary is not. Compare the action in the function's policy with `LambdaPermissionsBoundary` and update the deploy-access stack. For a Cognito `Admin*` or `ListUsers` call, also check the pool's tags: the boundary only allows pools tagged `Project=tour-data-api` and `Environment=<env>` (for example an existing management pool, or a pool moved from another environment and not retagged).
 
 **`sam deploy` asks for a bucket / "Missing option --s3-bucket" / "Cannot use both ... resolve_s3 and s3_bucket".** Pass `--s3-bucket tour-data-api-sam-<env>-<account-id>` (the make targets and the workflow do), and do not add `resolve_s3` to `[*.deploy.parameters]` in `samconfig.toml`.
 
