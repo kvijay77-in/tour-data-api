@@ -152,6 +152,10 @@ package: build ## Package application for deployment
 lint: ## Lint Python code (src and scripts; rules in pyproject.toml)
 	$(PYTHON) -m pylint $(PY_PATHS)
 	sam validate --lint --template-file template.yaml
+	sam validate --lint --template-file cloudformation/github-oidc.yaml
+	sam validate --lint --template-file cloudformation/consumer-read-access.yaml
+# deploy-access is skipped for now since bundled action doesn't know the new actions.
+# sam validate --lint --template-file cloudformation/deploy-access.yaml
 
 format: ## Format Python code with Black (src and scripts)
 	$(PYTHON) -m black $(PY_PATHS)

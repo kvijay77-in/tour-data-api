@@ -1,5 +1,5 @@
 # AWS Deploy Access Setup
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
 [← Back to README](../README.md)
 
@@ -355,7 +355,7 @@ All permissions are limited to the target stack's resource names (`<env>-*`), th
 | DynamoDB | The 10 shared tables **by exact name**: create/update/describe, backups, TTL, tags. `GetItem`/`PutItem` on `<env>-AppConfig` and `<env>-NotificationRule` only, for seeding | All other item-level actions, `DeleteTable`, tour-specific tables (`<env>-TourRider-*` and so on, which only the Lambda roles create at runtime) |
 | Lambda | Functions `<env>-*`, layer `<env>-common-layer`, event source mappings for `<env>-*` functions | Functions of other stacks |
 | IAM | Create/modify roles named `<env>-*` **only with this stack's permissions boundary**; attach only `AWSLambdaBasicExecutionRole`; pass roles to `lambda.amazonaws.com` only | Roles without the boundary, removing the boundary (explicit deny), changing `tour-data-api-*` roles and policies including the deploy roles themselves and the boundary (explicit deny), users, access keys, OIDC providers (explicit deny), editing a role's trust policy |
-| API Gateway | HTTP APIs, stages, authorizers, routes, tags in the region (API IDs are random, so they cannot be scoped by name) | |
+| API Gateway | HTTP APIs, stages, authorizers, routes, tags (`apigateway:TagResource`/`UntagResource`, needed by stages) in the region (API IDs are random, so they cannot be scoped by name) | |
 | Cognito | Create user pools tagged `Project=tour-data-api`/`Environment=<env>`; modify pools carrying those tags (pool, client, group, MFA, tags) | `Admin*`, `ListUsers` (user data), `DeleteUserPool`, `DeleteGroup`, `DeleteUserPoolClient` |
 | SQS / CloudWatch / EventBridge | `<env>-push-sender-dlq` queue; alarms `<env>-*`; rules `<env>-*` | |
 | SSM | Create, update, tag and delete parameters under `/tour-data-api/<env>/` (client app configuration, public values) | Everything else, including the Expo token parameters under `/<env>/` |
@@ -384,7 +384,10 @@ The policies list resources and actions explicitly. Update the matching `deploy-
 ## Known limits and residual risk
 
 - **Deploying is code execution.** A run of the workflow ships whatever is on the branch it runs on, and that code executes with the Lambda roles' permissions (data access, up to the boundary). The deploy role cannot read data itself, but protecting `develop` and `main` (Step 1) is what protects the test and prod data. Any branch can be deployed to dev, so dev data is reachable by anyone with write access to the repository; keep real personal data out of dev. Deploy roles can also create a Lambda role with an arbitrary trust policy as long as it carries the boundary, so the boundary — not the deploy policy — is the real ceiling.
-- **Deploy roles cannot delete tables, buckets, user pools or stacks.** A failed first deployment, or an update that fails after creating a new table or bucket, leaves CloudFormation unable to roll that resource back (`ROLLBACK_FAILED` / `UPDATE_ROLLBACK_FAILED`). An administrator must continue the rollback or delete the stack (also required to remove the stack deliberately: `make delete` with admin credentials). This is by design.
+- **Deploy roles cannot delete tables, buckets, user pools, the dead-letter queue, event source mappings or stacks.** This is by design. The shared tables, the two application buckets and the Cognito resources also have `DeletionPolicy`/`UpdateReplacePolicy: Retain`, so they are never deleted by CloudFormation, even with administrator credentials.
+  - When an update fails, CloudFormation removes the resources that update had just created. Retained resources are left in place without an error. A resource the deploy role cannot delete fails with `DELETE_FAILED`. In both cases the stack still ends in `UPDATE_ROLLBACK_COMPLETE` ("One or more resources could not be deleted"), and the left-over resources are **no longer part of the stack**. Their names are fixed (`<env>-AppConfig`, `<env>-photos-<account>`, `<env>-push-sender-dlq` and so on), so the next deployment fails with "already exists" until an administrator deletes them. This mostly happens when a deployment creates most of the stack, such as the first one.
+  - A failed **first** deployment of a new stack ends in `ROLLBACK_COMPLETE` (or `ROLLBACK_FAILED`). Such a stack cannot be updated; an administrator deletes it and the left-over resources, then redeploys.
+  - Removing a stack deliberately also needs administrator credentials (`make delete`), and leaves the retained resources to delete by hand.
 - **The SAM artifacts bucket expires objects after 30 days.** If an update fails and CloudFormation has to roll back Lambda code that was last deployed more than 30 days ago, the old package is gone and the rollback can fail; redeploy a fixed version instead. Raise `ExpirationInDays` in `deploy-access.yaml` if that is a concern (cost is negligible).
 - **Existing roles must carry the boundary before the deploy roles can modify them** (Step 6).
 - `lambda:ListEventSourceMappings` and `dynamodb:ListStreams` do not support resource-level scoping in IAM and are granted on `*` (metadata only).
@@ -420,7 +423,9 @@ Change `iam.amazonaws.com` to the service in question (`dynamodb`, `lambda`, `co
 
 **`sam deploy` asks for a bucket / "Missing option --s3-bucket" / "Cannot use both ... resolve_s3 and s3_bucket".** Pass `--s3-bucket tour-data-api-sam-<env>-<account-id>` (the make targets and the workflow do), and do not add `resolve_s3` to `[*.deploy.parameters]` in `samconfig.toml`.
 
-**Stack stuck in `ROLLBACK_FAILED` or `UPDATE_ROLLBACK_FAILED`.** See [Known limits](#known-limits-and-residual-risk). With administrator credentials: `aws cloudformation continue-update-rollback --stack-name <env>` (update rollback) or delete the stack (create rollback), then redeploy.
+**Rollback left resources behind (`UPDATE_ROLLBACK_COMPLETE`, "One or more resources could not be deleted"), and the next deployment fails with "already exists".** See [Known limits](#known-limits-and-residual-risk). List them with `aws cloudformation describe-stack-events --stack-name <env> --query "StackEvents[?ResourceStatus=='DELETE_FAILED' || ResourceStatus=='DELETE_SKIPPED'].[ResourceType,PhysicalResourceId]" --output text | sort -u`. Check that each one is not part of the stack (`list-stack-resources`) and holds no data you need, delete it with administrator credentials, then redeploy.
+
+**Stack stuck in `ROLLBACK_FAILED` or `UPDATE_ROLLBACK_FAILED`.** With administrator credentials: `aws cloudformation continue-update-rollback --stack-name <env>` (update rollback) or delete the stack (create rollback), then redeploy.
 
 **Update a deploy-access stack.** Re-run the Step 3 command for that environment with the same parameters; unchanged resources are left alone. To preview first, add `--no-execute-changeset` and check the change set: the managed policies and roles must show `Modify` with `Replacement: False`.
 
