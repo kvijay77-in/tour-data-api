@@ -581,6 +581,8 @@ Resources:
                 'iam:PassedToService': lambda.amazonaws.com
 
           # HTTP API IDs are random, so they cannot be scoped by name; scoped to the region.
+          # TagResource/UntagResource: the AWS::ApiGatewayV2::Stage handler tags the stage on create
+          # and update (SAM copies the HttpApi Tags to the stage) and checks these actions separately.
           - Sid: HttpApis
             Effect: Allow
             Action:
@@ -589,6 +591,8 @@ Resources:
               - apigateway:PUT
               - apigateway:PATCH
               - apigateway:DELETE
+              - apigateway:TagResource
+              - apigateway:UntagResource
             Resource:
               - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
               - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'

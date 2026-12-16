@@ -1,5 +1,5 @@
 # Deployment Guide
-_Last updated: 2026-12-15_
+_Last updated: 2026-12-16_
 
 [← Back to README](../README.md)
 
@@ -201,7 +201,7 @@ The backend template owns both Cognito pools:
 - **Management pool** (`{stack}-mgmt-users`): used by management APIs. By default, SAM creates the pool and app client. `CognitoUserPoolArn` and `CognitoAppClientId` can instead point the management API at an existing pool/client.
 - **Rider pool** (`{stack}-rider-users`): created and managed by this backend for the Rider API. It has its own app client and the `RIDER` group.
 
-Pools, app clients and groups have `DeletionPolicy: Retain`: removing them from the template or deleting the stack leaves them, and their users, in place. Removing a pool is a manual administrator step. Do not rename their logical IDs (`MgmtUserPool`, `RiderUserPool` and so on): CloudFormation would create new, empty pools.
+Pools, app clients and groups have `DeletionPolicy: Retain`: removing them from the template or deleting the stack leaves them, and their users, in place. Removing a pool is a manual administrator step. Do not rename their logical IDs (`MgmtUserPool`, `RiderUserPool` and so on): CloudFormation would create new, empty pools. The 10 shared DynamoDB tables and the two application buckets are retained in the same way.
 
 When the management pool is created by this stack, it creates `ADMINISTRATOR`, `SUPER_USER`, `HOTEL_STAFF`, `GUEST`, and the initial pit-stop groups `PS_1_USER` through `PS_5_USER`. If you configure an existing management pool, its groups must be managed outside this template. Backend authorization accepts valid `PS_<n>_USER` names even when the numeric suffix is not one of the initial groups. Exact permission mappings are in [RBAC](../design/rbac.md).
 
@@ -698,7 +698,7 @@ AWS couldn't create or update a resource.
    - **Cannot assume the role**: the role ARN secret is wrong or missing (`AWS_DEPLOY_ROLE_ARN_DEV`, `_TEST` or `_PROD`), or the role's deploy-access stack was not updated for the branch mapping (`GitHubBranch`)
    - **Resource limit**: Hit an AWS service limit — contact AWS support
    - **Region mismatch**: Region in `samconfig.toml` doesn't match AWS configuration
-   - **Rollback failed**: deploy roles cannot delete resources, so an administrator must continue or clean up the rollback (see the setup guide's known limits)
+   - **Rollback failed, or left resources behind**: deploy roles cannot delete tables, buckets, the dead-letter queue or event source mappings, and tables and buckets are retained. An administrator must continue the rollback, or delete the left-over resources before the next deployment (see the setup guide's known limits and troubleshooting)
 
 ### "Unauthorized" Error When Calling the API
 

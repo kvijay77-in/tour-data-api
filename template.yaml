@@ -4441,10 +4441,17 @@ Resources:
 
   # ============================================================================
   # DYNAMODB TABLES (Shared - SAM-managed)
+  # The shared tables and the two application buckets are retained when removed from
+  # the stack, replaced, or rolled back after a failed create: their data survives.
+  # A retained resource is no longer managed by the stack; delete it as an administrator.
+  # Do not rename these logical IDs or change TableName/BucketName/KeySchema: that
+  # creates a new, empty resource and leaves the existing one outside the stack.
   # ============================================================================
   
   RiderProfileTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-RiderProfile'
       BillingMode: PAY_PER_REQUEST
@@ -4489,6 +4496,8 @@ Resources:
 
   RiderToursTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-RiderTours'
       BillingMode: PAY_PER_REQUEST
@@ -4533,6 +4542,8 @@ Resources:
 
   AppConfigTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-AppConfig'
       BillingMode: PAY_PER_REQUEST
@@ -4566,6 +4577,8 @@ Resources:
 
   RiderCognitoUserTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-RiderCognitoUser'
       BillingMode: PAY_PER_REQUEST
@@ -4593,6 +4606,8 @@ Resources:
 
   TourMasterTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-TourMaster'
       BillingMode: PAY_PER_REQUEST
@@ -4629,6 +4644,8 @@ Resources:
 
   NotificationRuleTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-NotificationRule'
       BillingMode: PAY_PER_REQUEST
@@ -4656,6 +4673,8 @@ Resources:
 
   RiderNotificationTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-RiderNotification'
       BillingMode: PAY_PER_REQUEST
@@ -4692,6 +4711,8 @@ Resources:
 
   MgmtNotificationTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-MgmtNotification'
       BillingMode: PAY_PER_REQUEST
@@ -4728,6 +4749,8 @@ Resources:
 
   RiderPushDeviceTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-RiderPushDevice'
       BillingMode: PAY_PER_REQUEST
@@ -4762,6 +4785,8 @@ Resources:
 
   MgmtPushDeviceTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub '${AWS::StackName}-MgmtPushDevice'
       BillingMode: PAY_PER_REQUEST
@@ -4820,6 +4845,8 @@ Resources:
 
   ArtifactsBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub '${AWS::StackName}-artifacts-${AWS::AccountId}'
       BucketEncryption:
@@ -4883,6 +4910,8 @@ Resources:
   
   PhotosBucket:
     Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub '${AWS::StackName}-photos-${AWS::AccountId}'
       BucketEncryption:
