@@ -48,7 +48,7 @@ confirm_changeset = true
 fail_on_empty_changeset = false
 # Cognito User Pool is auto-created by default.
 # parameter_overrides = "Environment=test"
-parameter_overrides = "Environment=test"
+parameter_overrides = "Environment=test ManagementWebAllowedOrigins=\"https://d2fvfpqgz4ma5.cloudfront.net\""
 
 # Production environment configuration (deployed from GitHub Actions on the main branch only)
 [prod]
