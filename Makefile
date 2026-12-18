@@ -1,4 +1,4 @@
-.PHONY: help install install-dev install-sam build validate deploy deploy-dev deploy-test deploy-env guard-env \
+.PHONY: help install install-dev install-sam build validate deploy deploy-dev deploy-env guard-env \
 	local-api sync test test-ci test-coverage logs logs-function logs-tail clean delete cleanup-tour-tables \
 	seed-app-config seed-notification-rules seed-payment-secrets setup-notification-push invoke package lint format format-check check \
 	provision-tour generate-test-data all check-config dev-test-setup
@@ -40,23 +40,24 @@ validate: ## Validate SAM templates (main and nested)
 	sam validate --lint
 	sam validate --lint --template-file stacks/payments/template.yaml --region $(or $(REGION),ap-south-1)
 
-# Terminal deployments (dev iteration, ad hoc test) use the least-privilege terminal deploy role
-# created by cloudformation/deploy-access.yaml: run with AWS_PROFILE=<terminal-role-profile>.
-# Production is deployed from GitHub Actions only (main branch). See docs/guides/aws-deploy-access-setup.md.
+# Terminal deployments (dev only) use the least-privilege terminal deploy role created by
+# cloudformation/deploy-access.yaml: run with AWS_PROFILE=<terminal-role-profile>.
+# test (develop branch) and prod (main branch) are deployed from GitHub Actions only.
+# See docs/guides/aws-deploy-access-setup.md.
 deploy: deploy-dev ## Alias of deploy-dev
 
 # Generic deploy used by the targets below and by GitHub Actions: build, sam deploy, then seed defaults.
-#   ENV              dev | test | prod (prod is refused outside CI)
+#   ENV              dev | test | prod (test and prod are refused outside CI)
 #   SAM_DEPLOY_FLAGS extra `sam deploy` flags (CI passes --no-confirm-changeset --no-fail-on-empty-changeset)
 # Seeding is insert-only and safe to re-run; the deploy roles may only GetItem/PutItem on those two tables.
 ENV ?= dev
 SAM_CONFIG_ENV = $(if $(filter dev,$(ENV)),default,$(ENV))
 SAM_DEPLOY_FLAGS ?=
 
-guard-env: # Validate ENV and refuse prod deployments outside GitHub Actions (which sets CI=true)
+guard-env: # Validate ENV and refuse test/prod deployments outside GitHub Actions (which sets CI=true)
 	@case "$(ENV)" in dev|test|prod) ;; *) echo "ENV must be dev, test or prod (got '$(ENV)')."; exit 1;; esac
-	@if [ "$(ENV)" = "prod" ] && [ "$$CI" != "true" ]; then \
-		echo "Production is deployed from GitHub Actions on the main branch only. See docs/guides/deployment.md."; \
+	@if [ "$(ENV)" != "dev" ] && [ "$$CI" != "true" ]; then \
+		echo "$(ENV) is deployed from GitHub Actions only (test: develop branch, prod: main branch). See docs/guides/deployment.md."; \
 		exit 1; \
 	fi
 
@@ -68,9 +69,6 @@ deploy-env: guard-env build # Build, deploy and seed (usage: make deploy-env ENV
 
 deploy-dev: ## Build, deploy to dev and seed AppConfig/NotificationRule
 	@$(MAKE) deploy-env ENV=dev
-
-deploy-test: ## Build, deploy to test and seed AppConfig/NotificationRule
-	@$(MAKE) deploy-env ENV=test
 
 local-api: build ## Start API locally
 	sam local start-api
@@ -162,6 +160,10 @@ package: build ## Package application for deployment
 lint: ## Lint Python code (src and scripts; rules in pyproject.toml)
 	$(PYTHON) -m pylint $(PY_PATHS)
 	sam validate --lint --template-file template.yaml
+	sam validate --lint --template-file cloudformation/github-oidc.yaml
+	sam validate --lint --template-file cloudformation/consumer-read-access.yaml
+# deploy-access is skipped for now since bundled action doesn't know the new actions.
+# sam validate --lint --template-file cloudformation/deploy-access.yaml
 	sam validate --lint --template-file stacks/payments/template.yaml --region $(or $(REGION),ap-south-1)
 
 format: ## Format Python code with Black (src and scripts)

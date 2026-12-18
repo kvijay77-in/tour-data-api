@@ -1,5 +1,5 @@
 # Development Guide
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-15_
 
 [← Back to README](../README.md)
 
@@ -82,6 +82,10 @@ If you see your account ID, you're all set. If you get an error, follow [AWS cre
 ## Deploy to Dev Environment
 
 Deploy the application to your AWS dev environment. This creates all AWS resources (API Gateway, Lambda functions, DynamoDB tables, Cognito User Pool, S3 bucket).
+
+Dev is deployed from your feature branch: from a terminal (below), or with the **CI/CD Pipeline** workflow run on that branch (any branch except `develop` and `main`; see the [Deployment Guide](deployment.md#deploying-via-github-actions)). Dev is one stack shared by the team, so the last branch deployed is what runs there. `develop` deploys to test (user testing) and `main` to prod, from GitHub Actions only.
+
+To test the apps against dev, use `expo-dev-client` or your own build (Android first; iPhones registered in Expo for direct installation). The app builds published to the stores point to test or prod.
 
 ### Build
 
@@ -290,8 +294,7 @@ All validators are in `src/layers/common/validation.py` and raise `ValidationErr
 | `make validate` | Validate the SAM templates (main and payments nested stack) |
 | `make deploy` | Alias of `make deploy-dev` |
 | `make deploy-dev` | Build, deploy to development and seed defaults (terminal deploy role) |
-| `make deploy-test` | Build, deploy to test and seed defaults (terminal deploy role) |
-| `make deploy-env ENV=dev\|test\|prod` | Generic build, deploy and seed used by the targets above and by CI. `ENV=prod` is refused unless `CI=true` (set by GitHub Actions) |
+| `make deploy-env ENV=dev\|test\|prod` | Generic build, deploy and seed used by the targets above and by CI. `ENV=test` and `ENV=prod` are refused unless `CI=true` (set by GitHub Actions) |
 | `make local-api` | Start API locally |
 | `make sync` | Sync code changes to AWS (fast iteration) |
 | `make test` | Run all unit tests |
@@ -317,7 +320,7 @@ All validators are in `src/layers/common/validation.py` and raise `ValidationErr
 
 > **Note**: Commands that accept `STACK_NAME` (e.g., `delete`, `cleanup-tour-tables`, `provision-tour`) default to `dev`. Override with `STACK_NAME=test`.
 
-> **Note**: Production is deployed only from GitHub Actions (branch `main`). See the [Deployment Guide](deployment.md).
+> **Note**: Test (branch `develop`) and production (branch `main`) are deployed only from GitHub Actions. See the [Deployment Guide](deployment.md).
 
 ---
 
