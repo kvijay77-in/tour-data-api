@@ -508,13 +508,13 @@ Resources:
         MgmtNotificationTableName: !Ref MgmtNotificationTable
         RiderPushDeviceTableName: !Ref RiderPushDeviceTable
         MgmtPushDeviceTableName: !Ref MgmtPushDeviceTable
-        RiderUserPoolId: !Ref CognitoRiderUserPool
-        RiderUserPoolClientId: !Ref CognitoRiderUserPoolClient
+        RiderUserPoolId: !Ref RiderUserPool
+        RiderUserPoolClientId: !Ref RiderUserPoolClient
         MgmtUserPoolId: !If
           - CreateCognito
-          - !Ref CognitoUserPool
+          - !Ref MgmtUserPool
           - !Select [1, !Split ['/', !Select [5, !Split [':', !Ref CognitoUserPoolArn]]]]
-        MgmtUserPoolClientId: !If [CreateCognito, !Ref CognitoUserPoolClient, !Ref CognitoAppClientId]
+        MgmtUserPoolClientId: !If [CreateCognito, !Ref MgmtUserPoolClient, !Ref CognitoAppClientId]
         ManagementWebAllowedOrigins: !Ref ManagementWebAllowedOrigins
       Tags:
         Project: tour-data-api
