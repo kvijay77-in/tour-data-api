@@ -22,7 +22,9 @@ fail_on_empty_changeset = false
 # Cognito User Pool is auto-created by default. No need to provide CognitoUserPoolArn/CognitoAppClientId
 # unless you want to use an existing User Pool.
 # parameter_overrides = "Environment=dev"
-parameter_overrides = "Environment=dev ManagementWebAllowedOrigins=\"https://d2jabz8s44foya.cloudfront.net,http://localhost:8081\" PaymentAllowedModes=\"MOCK,SANDBOX\""
+# PaymentCallbackReservedConcurrency=0: the dev account's Lambda concurrency quota (10) is too low to reserve any.
+# Remove it once the quota is raised to 20 or more, so dev matches the design (reserved concurrency 10).
+parameter_overrides = "Environment=dev ManagementWebAllowedOrigins=\"https://d2jabz8s44foya.cloudfront.net,http://localhost:8081\" PaymentAllowedModes=\"MOCK,SANDBOX\" PaymentCallbackReservedConcurrency=0"
 
 [default.package.parameters]
 resolve_s3 = true

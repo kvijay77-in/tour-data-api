@@ -133,6 +133,8 @@ sam deploy --config-env default --s3-bucket tour-data-api-sam-dev-<account-id>
 | dev, test | `MOCK,SANDBOX` |
 | prod | `LIVE` (any other value fails the deployment) |
 
+`PaymentCallbackReservedConcurrency` sets the reserved concurrency of the public callback function (default `10`; `0` reserves none). `samconfig.toml` sets it to `0` for dev only, because that account's Lambda quota (10 concurrent executions) is too low to reserve any. Remove the override once the quota is raised to 20 or more.
+
 > **Before the first deployment that includes `PaymentsStack`:** update the deploy-access stack of that environment ([Step 3](aws-deploy-access-setup.md#step-3-deploy-access-stacks)). Without it the deployment is denied, and a partly created nested stack can only be removed by an administrator.
 
 After the deployment, `make deploy-env` also runs `scripts/seed_payment_secrets.py` for dev and test. It creates the mock gateway's signing secret `/<env>/payments/mock/callback-secret` (SSM SecureString) once, never overwrites or prints it, skips stacks that do not allow `MOCK`, and refuses prod. Run it by hand after a plain `sam deploy`:
@@ -149,7 +151,7 @@ To prepare for payments:
 2. Give the apps the new `payments-api-endpoint` parameters ([Client app configuration](../design/client-configuration.md)).
 3. An `ADMINISTRATOR` switches payments on (`PUT /v1/payments/settings`) and enables each tour (`PUT /v1/tours/{tourId}/payments/enabled`). In `MOCK` mode a rider payment then completes through the mock gateway's callback.
 
-The stack output `PaymentCallbackEndpoint` is the base URL a gateway provider posts to (`/v1/payments/callbacks/{provider}`); enter it in the provider's dashboard when a real provider is added. The callback function reserves 10 concurrent executions per environment, and AWS refuses the deployment when that would leave the account less than its minimum of unreserved concurrency. Check *Lambda > Account settings* in a new account.
+The stack output `PaymentCallbackEndpoint` is the base URL a gateway provider posts to (`/v1/payments/callbacks/{provider}`); enter it in the provider's dashboard when a real provider is added. The callback function reserves 10 concurrent executions per environment (`PaymentCallbackReservedConcurrency`), and AWS refuses the deployment when that would leave the account less than its minimum of 10 unreserved concurrent executions. A new account has a quota of 10, so request an increase to 20 or more (*Service Quotas > Lambda > Concurrent executions*); until then set the parameter to `0`. Check *Lambda > Account settings* in a new account.
 
 ```mermaid
 flowchart LR

@@ -9,7 +9,7 @@ The primary infrastructure definition is `/template.yaml`. Deployment access is 
 
 ## Tagging
 
-The SAM template defines common tags, including `Project`, `Environment`, `Application`, `ManagedBy`, and `SubscriptionId`, and applies resource-specific tags where declared. `ResourceOwner` is used by selected resources. Runtime-provisioned tour tables are tagged by the provisioning code with project, environment, application, management, and optional subscription metadata. The GitHub OIDC bootstrap stack and each deploy-access stack have their own tags (`Project`, `Environment`, `ManagedBy`, and `Purpose` where supported); IAM managed policies do not support tags.
+The SAM template defines common tags, including `Project`, `Environment`, `Application`, `ManagedBy`, and `SubscriptionId`, and applies resource-specific tags where declared. The `PaymentsStack` nested stack resource tags `SubscriptionId` as `unassigned` when the parameter is empty, because CloudFormation rejects empty stack tag values. `ResourceOwner` is used by selected resources. Runtime-provisioned tour tables are tagged by the provisioning code with project, environment, application, management, and optional subscription metadata. The GitHub OIDC bootstrap stack and each deploy-access stack have their own tags (`Project`, `Environment`, `ManagedBy`, and `Purpose` where supported); IAM managed policies do not support tags.
 
 Payment resources also carry `feature=payments`, so their cost can be reported on its own. EventBridge Scheduler schedules cannot be tagged.
 

@@ -134,6 +134,12 @@ Parameters:
     AllowedValues: [MOCK, SANDBOX, 'MOCK,SANDBOX', LIVE]
     Description: Payment gateway modes this environment may use. prod requires LIVE; dev and test cannot use it.
 
+  PaymentCallbackReservedConcurrency:
+    Type: Number
+    Default: 10
+    MinValue: 0
+    Description: Reserved concurrency of the public payment callback function. 0 reserves none (for accounts whose Lambda concurrency quota is too low to reserve any).
+
 Rules:
   ProdAllowsLiveOnly:
     RuleCondition: !Equals [!Ref Environment, prod]
@@ -153,6 +159,7 @@ Conditions:
   HasExpoTokenParamRider: !Not [!Equals [!Ref ExpoTokenParamRider, '']]
   HasExpoTokenParamMgmt: !Not [!Equals [!Ref ExpoTokenParamMgmt, '']]
   HasManagementWebOrigins: !Not [!Equals [!Ref ManagementWebAllowedOrigins, '']]
+  HasSubscriptionId: !Not [!Equals [!Ref SubscriptionId, '']]
 
 
 Resources:
@@ -497,6 +504,7 @@ Resources:
         PythonRuntime: !Ref PythonRuntime
         SubscriptionId: !Ref SubscriptionId
         PaymentAllowedModes: !Ref PaymentAllowedModes
+        PaymentCallbackReservedConcurrency: !Ref PaymentCallbackReservedConcurrency
         CommonLayerArn: !Ref CommonLayer
         RiderProfileTableName: !Ref RiderProfileTable
         RiderToursTableName: !Ref RiderToursTable
@@ -521,7 +529,8 @@ Resources:
         Environment: !Ref Environment
         Application: TourManagement
         ManagedBy: SAM
-        SubscriptionId: !Ref SubscriptionId
+        # Nested stack tag values must not be empty; SubscriptionId defaults to ''.
+        SubscriptionId: !If [HasSubscriptionId, !Ref SubscriptionId, unassigned]
         feature: payments
 
   # ============================================================================

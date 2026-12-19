@@ -66,6 +66,9 @@ Parameters:
   PaymentAllowedModes:
     Type: String
     AllowedValues: [MOCK, SANDBOX, 'MOCK,SANDBOX', LIVE]
+  PaymentCallbackReservedConcurrency:
+    Type: Number
+    MinValue: 0
   CommonLayerArn:
     Type: String
   RiderProfileTableName:
@@ -103,6 +106,8 @@ Parameters:
 Conditions:
   IsProd: !Equals [!Ref Environment, prod]
   HasManagementWebOrigins: !Not [!Equals [!Ref ManagementWebAllowedOrigins, '']]
+  # 0 means no reservation; a reservation of 0 would block every invocation.
+  ReserveCallbackConcurrency: !Not [!Equals [!Ref PaymentCallbackReservedConcurrency, 0]]
   MockAllowed: !Or
     - !Equals [!Ref PaymentAllowedModes, MOCK]
     - !Equals [!Ref PaymentAllowedModes, 'MOCK,SANDBOX']
@@ -1447,7 +1452,10 @@ Resources:
       Handler: payment_callback.lambda_handler
       Description: Apply a signed gateway callback
       # Bounds what a flood on the public endpoint can consume.
-      ReservedConcurrentExecutions: 10
+      ReservedConcurrentExecutions: !If
+        - ReserveCallbackConcurrency
+        - !Ref PaymentCallbackReservedConcurrency
+        - !Ref AWS::NoValue
       Layers:
         - !Ref CommonLayerArn
         - !Ref PaymentsLayer

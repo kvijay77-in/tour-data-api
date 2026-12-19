@@ -337,7 +337,7 @@ flowchart TD
 
 ## Callbacks and completion
 
-`PaymentCallbackApi` is public: `POST /v1/payments/callbacks/{provider}`, no authorizer, no CORS, throttled (burst 20, rate 10). Its function, `payment_callback`, has a reserved concurrency of 10. The provider's signature is what authenticates a call.
+`PaymentCallbackApi` is public: `POST /v1/payments/callbacks/{provider}`, no authorizer, no CORS, throttled (burst 20, rate 10). Its function, `payment_callback`, has a reserved concurrency of 10 (parameter `PaymentCallbackReservedConcurrency`; `0` reserves none, used in a dev account whose Lambda quota is too low to reserve any). The provider's signature is what authenticates a call.
 
 | Module (`foundation/`) | Holds |
 |---|---|

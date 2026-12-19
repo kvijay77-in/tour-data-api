@@ -235,7 +235,14 @@ def test_the_callback_api_is_public_throttled_and_bounded():
         "ThrottlingRateLimit": 10,
     }
     function = PAYMENTS["Resources"]["PaymentCallbackFunction"]["Properties"]
-    assert function["ReservedConcurrentExecutions"] == 10
+    reserved = function["ReservedConcurrentExecutions"]
+    # !If [condition, value, AWS::NoValue] as the loader keeps it.
+    assert reserved == [
+        "ReserveCallbackConcurrency",
+        "PaymentCallbackReservedConcurrency",
+        "AWS::NoValue",
+    ]
+    assert MAIN["Parameters"]["PaymentCallbackReservedConcurrency"]["Default"] == 10
 
 
 def test_every_function_that_applies_a_success_may_await_its_settlement():
