@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from boto3.dynamodb.conditions import Key
 
-from common import (
+from sim_common import (
     SCENARIO_TYPE_TOUR_REGISTRATION,
     build_table_name,
     create_dynamodb_session,

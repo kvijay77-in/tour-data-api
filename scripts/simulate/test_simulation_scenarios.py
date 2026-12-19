@@ -19,7 +19,7 @@ sys.path.insert(0, str(SIMULATE_DIR))
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 
 # pylint: disable=wrong-import-position
-import common
+import sim_common
 import event_data
 import events_common
 import generate_data
@@ -39,32 +39,34 @@ def _load_yaml(path):
 def test_tot_2026_uses_explicit_tour_data_scenario_type():
     config = _load_yaml(SCENARIO_DIR / "tot_2026.yaml")
 
-    assert common.get_scenario_type(config) == common.SCENARIO_TYPE_TOUR_DATA
-    assert common.get_scenario_mode(config) == common.SCENARIO_MODE_CREATE
+    assert sim_common.get_scenario_type(config) == sim_common.SCENARIO_TYPE_TOUR_DATA
+    assert sim_common.get_scenario_mode(config) == sim_common.SCENARIO_MODE_CREATE
     tour_data.validate_tour_data_scenario(config)
 
 
 def test_personal_code_uses_standard_target_selection_payload_structure():
     config = _load_yaml(SCENARIO_DIR / "personal_code.yaml")
 
-    assert common.get_scenario_type(config) == common.SCENARIO_TYPE_PERSONAL_CODE
-    assert common.get_scenario_mode(config) == common.SCENARIO_MODE_UPDATE
-    assert common.resolve_selection_limit(config["selection"]["limit"], config) == len(
-        config["payload"]["personal_codes"]
+    assert (
+        sim_common.get_scenario_type(config) == sim_common.SCENARIO_TYPE_PERSONAL_CODE
     )
+    assert sim_common.get_scenario_mode(config) == sim_common.SCENARIO_MODE_UPDATE
+    assert sim_common.resolve_selection_limit(
+        config["selection"]["limit"], config
+    ) == len(config["payload"]["personal_codes"])
     personal_code.validate_personal_code_scenario(config)
 
 
 def test_selection_filter_requires_supported_filter_type():
     with pytest.raises(ValueError, match="selection.filter.type"):
-        common.resolve_selection_filter(
+        sim_common.resolve_selection_filter(
             {"type": "contains", "attribute": "personalCode"}
         )
 
 
 def test_build_table_name_supports_shared_and_tour_scoped_tables():
-    assert common.build_table_name("dev", "RiderProfile") == "dev-RiderProfile"
-    assert common.build_table_name("dev", "CheckIn", tour_id="TOT-2026") == (
+    assert sim_common.build_table_name("dev", "RiderProfile") == "dev-RiderProfile"
+    assert sim_common.build_table_name("dev", "CheckIn", tour_id="TOT-2026") == (
         "dev-CheckIn-TOT-2026"
     )
 

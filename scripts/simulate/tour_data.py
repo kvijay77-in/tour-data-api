@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from botocore.exceptions import ClientError
 
-from common import (
+from sim_common import (
     SCENARIO_TYPE_TOUR_DATA,
     build_table_name,
     create_dynamodb_session,

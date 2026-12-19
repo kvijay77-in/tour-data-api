@@ -5,7 +5,7 @@ import random
 import sys
 from datetime import datetime, timedelta, timezone
 
-from common import (
+from sim_common import (
     SCENARIO_TYPE_EVENT_DATA,
     build_table_name,
     create_dynamodb_session,

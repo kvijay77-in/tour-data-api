@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from botocore.exceptions import ClientError
 from boto3.dynamodb.conditions import Attr
 
-from common import (
+from sim_common import (
     SCENARIO_TYPE_PERSONAL_CODE,
     create_dynamodb_session,
     fetch_table_items,

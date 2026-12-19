@@ -58,7 +58,7 @@ import argparse
 
 import yaml
 
-from common import (
+from sim_common import (
     SCENARIO_TYPE_EVENT_DATA,
     SCENARIO_TYPE_PERSONAL_CODE,
     SCENARIO_TYPE_TOUR_DATA,

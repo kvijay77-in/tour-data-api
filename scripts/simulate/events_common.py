@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from boto3.dynamodb.conditions import Key
 
-from common import (
+from sim_common import (
     delete_items,
     get_table,
     logger,

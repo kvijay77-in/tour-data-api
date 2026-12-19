@@ -620,7 +620,7 @@ If `options.update_tour_status` is true and `tour.target_status` is set, the scr
 scripts/simulate/
 ├── README.md                        # This file
 ├── generate_data.py                 # Entry point: options, scenario file, dispatch
-├── common.py                        # Shared helpers: logging, DynamoDB, JSON output
+├── sim_common.py                      # Shared helpers: logging, DynamoDB, JSON output
 ├── events_common.py                 # Event builders of the event and registration scenarios
 ├── tour_data.py                     # tour_data_generation
 ├── personal_code.py                 # personal_code_update
@@ -636,7 +636,7 @@ scripts/simulate/
 └── output/                          # Dry-run JSON output (git-ignored)
 ```
 
-A scenario module may import `common` and `events_common`, never another scenario module. A new scenario type gets its own module and one branch in `generate_data.py`.
+A scenario module may import `sim_common` and `events_common`, never another scenario module. A new scenario type gets its own module and one branch in `generate_data.py`.
 
 ## Limitations
 

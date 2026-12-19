@@ -7,8 +7,10 @@
 # Project venv has the required dependencies (boto3, pytest, etc.)
 ifneq (,$(wildcard .venv/bin/python))
   PYTHON := .venv/bin/python
+  $(info Using project virtual environment: $(PYTHON))
 else
   PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null)
+  $(info Using system Python: $(PYTHON))
   ifeq ($(PYTHON),)
     $(error No Python found. Create a virtual environment with 'python3 -m venv .venv' or install Python 3.11+)
   endif
@@ -158,13 +160,16 @@ package: build ## Package application for deployment
 	sam package --output-template-file packaged.yaml
 
 lint: ## Lint Python code (src and scripts; rules in pyproject.toml)
-	$(PYTHON) -m pylint $(PY_PATHS)
+	$(MAKE) pylint
 	sam validate --lint --template-file template.yaml
 	sam validate --lint --template-file cloudformation/github-oidc.yaml
 	sam validate --lint --template-file cloudformation/consumer-read-access.yaml
 # deploy-access is skipped for now since bundled action doesn't know the new actions.
 # sam validate --lint --template-file cloudformation/deploy-access.yaml
 	sam validate --lint --template-file stacks/payments/template.yaml --region $(or $(REGION),ap-south-1)
+
+pylint: ## Lint Python code (src and scripts; rules in pyproject.toml)
+	$(PYTHON) -m pylint $(PY_PATHS)
 
 format: ## Format Python code with Black (src and scripts)
 	$(PYTHON) -m black $(PY_PATHS)
