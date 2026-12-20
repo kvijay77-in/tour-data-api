@@ -56,6 +56,19 @@ ENV ?= dev
 SAM_CONFIG_ENV = $(if $(filter dev,$(ENV)),default,$(ENV))
 SAM_DEPLOY_FLAGS ?=
 
+# Seed commands, shared by deploy-env and the seed-* targets (no recursive make, so the Makefile is read once).
+define SEED_APP_CONFIG_CMD
+$(PYTHON) scripts/seed_app_config.py --table-name $(or $(STACK_NAME),dev)-AppConfig --region $(or $(REGION),ap-south-1)
+endef
+
+define SEED_NOTIFICATION_RULES_CMD
+$(PYTHON) scripts/seed_notification_rules.py --table-name $(or $(STACK_NAME),dev)-NotificationRule --region $(or $(REGION),ap-south-1)
+endef
+
+define SEED_PAYMENT_SECRETS_CMD
+$(PYTHON) scripts/seed_payment_secrets.py --stack-name $(or $(STACK_NAME),dev) --region $(or $(REGION),ap-south-1)
+endef
+
 guard-env: # Validate ENV and refuse test/prod deployments outside GitHub Actions (which sets CI=true)
 	@case "$(ENV)" in dev|test|prod) ;; *) echo "ENV must be dev, test or prod (got '$(ENV)')."; exit 1;; esac
 	@if [ "$(ENV)" != "dev" ] && [ "$$CI" != "true" ]; then \
@@ -66,14 +79,17 @@ guard-env: # Validate ENV and refuse test/prod deployments outside GitHub Action
 check-nested-stacks: guard-env # Stop if the deployment would remove a deployed nested stack
 	@$(PYTHON) scripts/check_nested_stacks.py --config-env $(SAM_CONFIG_ENV)
 
+# The stack being deployed is always the one seeded.
+deploy-env: override STACK_NAME = $(ENV)
 deploy-env: guard-env check-nested-stacks build # Build, deploy and seed (usage: make deploy-env ENV=dev|test|prod)
 	@ACCOUNT_ID=$$(aws sts get-caller-identity --query Account --output text) || exit 1; \
-	sam deploy --config-env $(SAM_CONFIG_ENV) --s3-bucket tour-data-api-sam-$(ENV)-$$ACCOUNT_ID $(SAM_DEPLOY_FLAGS) || exit $$?; \
-	$(MAKE) seed-app-config STACK_NAME=$(ENV) && $(MAKE) seed-notification-rules STACK_NAME=$(ENV) || exit $$?; \
-	if [ "$(ENV)" != "prod" ]; then $(MAKE) seed-payment-secrets STACK_NAME=$(ENV); fi
+	sam deploy --config-env $(SAM_CONFIG_ENV) --s3-bucket tour-data-api-sam-$(ENV)-$$ACCOUNT_ID $(SAM_DEPLOY_FLAGS)
+	$(SEED_APP_CONFIG_CMD)
+	$(SEED_NOTIFICATION_RULES_CMD)
+	@if [ "$(ENV)" != "prod" ]; then $(SEED_PAYMENT_SECRETS_CMD); fi
 
-deploy-dev: ## Build, deploy to dev and seed AppConfig/NotificationRule
-	@$(MAKE) deploy-env ENV=dev
+deploy-dev: override ENV := dev
+deploy-dev: deploy-env ## Build, deploy to dev and seed AppConfig/NotificationRule
 
 local-api: build ## Start API locally
 	sam local start-api
@@ -132,19 +148,13 @@ cleanup-tour-tables: ## Delete tour-specific DynamoDB tables (dry run by default
 	fi
 
 seed-app-config: ## Seed AppConfig table defaults (usage: make seed-app-config [STACK_NAME=dev] [REGION=ap-south-1])
-	$(PYTHON) scripts/seed_app_config.py \
-		--table-name $(or $(STACK_NAME),dev)-AppConfig \
-		--region $(or $(REGION),ap-south-1)
+	$(SEED_APP_CONFIG_CMD)
 
 seed-notification-rules: ## Seed NotificationRule table defaults
-	$(PYTHON) scripts/seed_notification_rules.py \
-		--table-name $(or $(STACK_NAME),dev)-NotificationRule \
-		--region $(or $(REGION),ap-south-1)
+	$(SEED_NOTIFICATION_RULES_CMD)
 
 seed-payment-secrets: ## Create the mock payment gateway secret, dev/test only (usage: make seed-payment-secrets [STACK_NAME=dev] [REGION=ap-south-1])
-	$(PYTHON) scripts/seed_payment_secrets.py \
-		--stack-name $(or $(STACK_NAME),dev) \
-		--region $(or $(REGION),ap-south-1)
+	$(SEED_PAYMENT_SECRETS_CMD)
 
 setup-notification-push: ## Configure SSM Expo tokens and optional notification seeds
 	$(PYTHON) scripts/setup_notification_push.py \
@@ -162,8 +172,7 @@ invoke: ## Invoke a function locally (usage: make invoke FUNCTION=GetActiveTourF
 package: build ## Package application for deployment
 	sam package --output-template-file packaged.yaml
 
-lint: ## Lint Python code (src and scripts; rules in pyproject.toml)
-	$(MAKE) pylint
+lint: pylint ## Lint Python code (src and scripts; rules in pyproject.toml)
 	sam validate --lint --template-file template.yaml
 	sam validate --lint --template-file cloudformation/github-oidc.yaml
 	sam validate --lint --template-file cloudformation/consumer-read-access.yaml

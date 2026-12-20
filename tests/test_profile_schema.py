@@ -10,6 +10,7 @@ os.environ.setdefault('AWS_DEFAULT_REGION', 'us-east-1')
 
 import dynamodb_utils
 from profile_schema import clear_schema_cache, merge_profile_values, filter_profile_for_response, ensure_definitions_version, ProfileSchemaError, get_definitions_version
+from validation import ValidationError
 
 
 @pytest.fixture
@@ -193,3 +194,31 @@ def test_filtering_for_staff_roles(app_config_fixture):
     assert admin['attributes']['bloodGroup'] == 'A+'
     assert 'bloodGroup' in admin.get('sensitiveKeys', [])
     assert admin['definitionsVersion'] == get_definitions_version()
+
+
+@pytest.fixture
+def address_fixture(app_config_fixture):
+    table = boto3.resource('dynamodb', region_name='us-east-1').Table('test-app-config-table')
+    base = {'enabled': True, 'version': 1, 'updatedAt': '2026-01-01T00:00:00Z'}
+    table.put_item(Item={**base, 'configType': 'LOV', 'configId': 'COUNTRY', 'config': {'items': [{'value': 'IN', 'label': 'India'}, {'value': 'SG', 'label': 'Singapore'}]}})
+    table.put_item(Item={**base, 'configType': 'LOV', 'configId': 'STATE', 'config': {'parentLovId': 'COUNTRY', 'items': [{'value': 'TN', 'label': 'Tamil Nadu', 'parent': 'IN'}]}})
+    table.put_item(Item={**base, 'configType': 'RIDER_PROFILE_ATTRIBUTE', 'configId': 'address', 'config': {'sectionId': 'personal', 'type': 'GROUP', 'storage': {'scope': 'CORE', 'path': 'address'}, 'fields': [
+        {'key': 'country', 'type': 'SELECT', 'lovId': 'COUNTRY', 'required': True},
+        {'key': 'state', 'type': 'SELECT', 'lovId': 'STATE', 'dependsOn': 'country', 'fallbackToText': True, 'required': True},
+    ]}})
+    clear_schema_cache()
+
+
+def _save_address(country, state):
+    return merge_profile_values({'profileId': 'P1', 'name': 'A', 'gender': 'Male'}, {'address': {'country': country, 'state': state}}, event=_event(['RIDER']))
+
+
+@pytest.mark.parametrize('country,state', [('IN', 'TN'), ('India', 'Tamil Nadu'), ('SG', 'N/A'), ('Singapore', 'N/A')])
+def test_address_state_accepted(address_fixture, country, state):
+    _save_address(country, state)
+
+
+@pytest.mark.parametrize('country,state', [('IN', 'N/A'), ('India', 'N/A'), ('SG', '  ')])
+def test_address_state_rejected(address_fixture, country, state):
+    with pytest.raises(ValidationError):
+        _save_address(country, state)

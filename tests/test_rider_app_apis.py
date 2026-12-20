@@ -1369,6 +1369,30 @@ class TestUploadProfilePicture:
         assert response['statusCode'] == 404
 
     @patch('upload_profile_picture.s3_client')
+    @patch('upload_profile_picture.require_own_profile', return_value=None)
+    @patch('upload_profile_picture.is_rider_api_request', return_value=True)
+    def test_upload_picture_before_own_profile_exists(self, _rider_api, _own, mock_s3, dynamodb_full_mock):
+        """A linked rider can upload a photo before creating the profile"""
+        import dynamodb_utils
+        dynamodb_utils.TABLES = {}
+        dynamodb_utils.dynamodb = boto3.resource('dynamodb', region_name='us-east-1')
+
+        mock_s3.generate_presigned_url.return_value = 'https://s3.example.com/presigned-url'
+
+        from upload_profile_picture import lambda_handler
+
+        event = _make_event(
+            method='POST',
+            path='/v1/riders/profile/NEW001/picture',
+            path_params={'profileId': 'NEW001'}
+        )
+
+        response = lambda_handler(event, None)
+        assert response['statusCode'] == 200
+        body = json.loads(response['body'])
+        assert body['data']['photoS3Key'].startswith('riders/NEW001/photo/')
+
+    @patch('upload_profile_picture.s3_client')
     def test_upload_picture_invalid_content_type(self, mock_s3, dynamodb_full_mock):
         """Fail with unsupported content type"""
         import dynamodb_utils

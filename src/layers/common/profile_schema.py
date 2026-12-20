@@ -413,6 +413,23 @@ def _match_lov_item(
     return None, None
 
 
+def _parent_has_lov_items(
+    lov_id: Optional[str], parent_value: Any, definitions: Definitions
+) -> bool:
+    """True when the dependent LOV lists enabled values for the selected parent."""
+    lov = definitions.lovs.get(lov_id) or {}
+    parent = str(parent_value).strip()
+    parent_lov = definitions.lovs.get((lov.get("config") or {}).get("parentLovId"))
+    if parent_lov:
+        normalized, _ = _match_lov_item(_lov_items(parent_lov), parent)
+        parent = normalized or parent
+    return any(
+        item.get("enabled", True)
+        and str(item.get("parent")).strip().lower() == parent.strip().lower()
+        for item in _lov_items(lov).values()
+    )
+
+
 def _parse_relative_date(token: str) -> Optional[date]:
     if not isinstance(token, str):
         return None
@@ -570,6 +587,7 @@ def _validate_group(
                     "validation": field.get("validation", {}),
                     "lovId": field.get("lovId"),
                     "dependsOn": field.get("dependsOn"),
+                    "fallbackToText": field.get("fallbackToText"),
                 }
             }
             _validate_scalar_value(
@@ -686,10 +704,10 @@ def _validate_scalar_value(
                 key, value, cfg, definitions, parent_value=parent_value
             )
         except ValidationError:
-            fallback_enabled = bool(cfg.get("fallbackToText"))
-            if not (fallback_enabled and depends_on):
+            # Free text is allowed only when the parent has no listed values.
+            if not (cfg.get("fallbackToText") and depends_on and value.strip()):
                 raise
-            if not isinstance(value, str):
+            if _parent_has_lov_items(cfg.get("lovId"), parent_value, definitions):
                 raise
         return value
 

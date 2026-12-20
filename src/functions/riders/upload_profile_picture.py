@@ -36,9 +36,11 @@ def lambda_handler(event, context):
         return bad_request_response("profileId is required in path")
 
     role_flags = get_user_role_flags(event)
+    owns_profile = False
     api_id = (event.get("requestContext", {}) or {}).get("apiId")
     if is_rider_api_request(event):
         deny = require_own_profile(event, profile_id)
+        owns_profile = not deny
         if deny and not role_flags["is_admin"]:
             return deny
     elif api_id and not role_flags["is_admin"]:
@@ -47,7 +49,8 @@ def lambda_handler(event, context):
             return deny
 
     existing_rider = get_item("RIDER_PROFILE_TABLE", {"profileId": profile_id})
-    if not existing_rider:
+    # A rider uploads the photo before creating the profile, as the photo can be a required field.
+    if not existing_rider and not owns_profile:
         return not_found_response("RiderProfile", profile_id)
 
     content_type = "image/jpeg"

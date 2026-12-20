@@ -1,5 +1,5 @@
 # Rider profile schema
-_Last updated: 2026-12-10_
+_Last updated: 2026-12-20_
 
 ## Configuration model
 
@@ -18,6 +18,8 @@ Definitions identify whether an attribute is required, administrator-only, sensi
 ## Validation and updates
 
 `src/layers/common/profile_schema.py` loads enabled definitions and LOVs with a short warm cache. It validates type, value membership, dependent LOVs, conditional visibility, grouped values, and required attributes. `definitionsVersion` is derived by the backend and returned alongside configuration; clients pass that value on profile writes to detect stale forms.
+
+A dependent `SELECT` (attribute or group field) with `dependsOn` and `fallbackToText: true` accepts free text only when its LOV has no enabled value whose `parent` is the selected parent value. In the default schema, `address.state` must come from the `STATE` LOV for a country that has states listed (such as `IN`), and takes any non-blank text (such as `N/A`) for a country that has none (such as `SG`). `N/A` is not an LOV value. Clients should show a text input instead of a dropdown in the second case.
 
 Profile updates merge submitted values into the existing profile. Unsubmitted values are preserved, optional `null` values clear attributes, and required validation runs against the merged result. Unknown or disabled submitted keys are rejected. Responses omit disabled or unknown stored attributes and apply role-based visibility filtering.
 
