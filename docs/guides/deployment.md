@@ -122,6 +122,22 @@ sam deploy --config-env default --s3-bucket tour-data-api-sam-dev-<account-id>
 
 > **Prerequisites**: the dev deploy-access stack exists and your AWS CLI profile assumes its terminal role. See [AWS credentials and region](#aws-credentials-and-region). Deleting a stack (`make delete`) needs administrator credentials; the deploy roles cannot delete.
 
+### Nested stack check
+
+`make deploy*` (terminal and GitHub Actions) first compares the nested stacks of the deployed stack with `template.yaml`, and stops if the deployment would remove one. This typically happens when a branch without that nested stack is deployed over one that has it. Merge the branch that defines it, then deploy again.
+
+Without this check CloudFormation tries to delete the nested stack. The deploy roles cannot, so the update still reports success, the nested stack is left orphaned, and the next deployment that defines it fails with "already exists" errors. An administrator then has to delete the orphaned stack.
+
+To remove a nested stack on purpose, deploy to dev from a terminal with administrator credentials, which can delete it:
+
+```bash
+ALLOW_NESTED_STACK_REMOVAL=true make deploy-dev
+```
+
+Deleting the nested stack also deletes its data, unless its resources are retained. Test and prod are deployed only through GitHub Actions, which has no override: there, the removal needs an administrator and a deliberate change to the workflow.
+
+Running `sam deploy` or `make sync` directly skips the check.
+
 ---
 
 ## Environments Explained

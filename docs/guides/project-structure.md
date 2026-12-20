@@ -55,7 +55,7 @@ tour-data-api/
 - `cloudformation/` holds the manually deployed AWS access stacks (not part of the SAM application): `github-oidc.yaml` (GitHub OIDC provider) and `deploy-access.yaml` (per-environment deploy roles, policies, SAM artifacts bucket, Lambda permissions boundary) and `consumer-read-access.yaml` (per-app, per-environment read-only roles for the client app configuration parameters). See the [AWS Deploy Access Setup](aws-deploy-access-setup.md) guide.
 - `template.yaml` defines the API Gateway HTTP APIs, Lambda functions, shared DynamoDB resources, both Cognito pools, S3 buckets, IAM roles, and event-driven processing infrastructure.
 - `src/layers/common/tour_provisioning.py` defines tour-specific DynamoDB table schemas; `scripts/provision_tour.py` and the tour API use that shared table specification.
-- `events/` contains sample payloads for local Lambda invocation. `scripts/simulate/` contains data-generation tools and scenario files. `scripts/smoke/` contains manual end-to-end smoke tests against a deployed non-production stack.
+- `events/` contains sample payloads for local Lambda invocation. `scripts/simulate/` contains data-generation tools and scenario files. `scripts/smoke/` contains manual end-to-end smoke tests against a deployed non-production stack. `scripts/check_nested_stacks.py` runs before each `make` deployment (see the [nested stack check](deployment.md#nested-stack-check)).
 - `tests/` contains pytest tests and shared fixtures. See [Testing](../../tests/README.md).
 - `docs/` is organized by documentation type. `docs/README.md` is the documentation index; requirements, design, and guides are kept in their respective folders. `docs/misc/` contains historical reference material only.
 
