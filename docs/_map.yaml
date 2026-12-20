@@ -719,6 +719,7 @@ entries:
     kind: deploy
     code:
       - "samconfig.toml"
+      - "scripts/check_nested_stacks.py"
     docs:
       - file: docs/guides/deployment.md
         heading: "Environments Explained"

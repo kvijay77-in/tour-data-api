@@ -1,4 +1,4 @@
-.PHONY: help install install-dev install-sam build validate deploy deploy-dev deploy-env guard-env \
+.PHONY: help install install-dev install-sam build validate deploy deploy-dev deploy-env guard-env check-nested-stacks \
 	local-api sync test test-ci test-coverage logs logs-function logs-tail clean delete cleanup-tour-tables \
 	seed-app-config seed-notification-rules seed-payment-secrets setup-notification-push invoke package lint format format-check check \
 	provision-tour generate-test-data all check-config dev-test-setup
@@ -63,7 +63,10 @@ guard-env: # Validate ENV and refuse test/prod deployments outside GitHub Action
 		exit 1; \
 	fi
 
-deploy-env: guard-env build # Build, deploy and seed (usage: make deploy-env ENV=dev|test|prod)
+check-nested-stacks: guard-env # Stop if the deployment would remove a deployed nested stack
+	@$(PYTHON) scripts/check_nested_stacks.py --config-env $(SAM_CONFIG_ENV)
+
+deploy-env: guard-env check-nested-stacks build # Build, deploy and seed (usage: make deploy-env ENV=dev|test|prod)
 	@ACCOUNT_ID=$$(aws sts get-caller-identity --query Account --output text) || exit 1; \
 	sam deploy --config-env $(SAM_CONFIG_ENV) --s3-bucket tour-data-api-sam-$(ENV)-$$ACCOUNT_ID $(SAM_DEPLOY_FLAGS) || exit $$?; \
 	$(MAKE) seed-app-config STACK_NAME=$(ENV) && $(MAKE) seed-notification-rules STACK_NAME=$(ENV) || exit $$?; \
