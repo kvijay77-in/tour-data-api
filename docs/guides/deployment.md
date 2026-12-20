@@ -242,7 +242,7 @@ Deferred until the Mgmt App production deployment, which is scheduled only after
 The backend template owns both Cognito pools:
 
 - **Management pool** (`{stack}-mgmt-users`): used by management APIs. By default, SAM creates the pool and app client. `CognitoUserPoolArn` and `CognitoAppClientId` can instead point the management API at an existing pool/client.
-- **Rider pool** (`{stack}-rider-users`): created and managed by this backend for the Rider API. It has its own app client and the `RIDER` group.
+- **Rider pool** (`{stack}-rider-users`): created and managed by this backend for the Rider API. It has its own app client and the `RIDER` group. Self-registered riders are added to `RIDER` automatically by the pool's PostConfirmation trigger (on sign-up confirmation and forgot-password confirmation); users created with `AdminCreateUser` are not.
 
 Pools, app clients and groups have `DeletionPolicy: Retain`: removing them from the template or deleting the stack leaves them, and their users, in place. Removing a pool is a manual administrator step. Do not rename their logical IDs (`MgmtUserPool`, `RiderUserPool` and so on): CloudFormation would create new, empty pools. The 10 shared DynamoDB tables and the two application buckets are retained in the same way.
 
@@ -291,6 +291,10 @@ aws cognito-idp admin-add-user-to-group \
   --username <test-user> \
   --group-name RIDER
 ```
+
+**Existing riders:** the trigger only acts on confirmations made after it is deployed. After the first deployment to each environment, add the already confirmed riders (including any store-reviewer account) once, using the `admin-add-user-to-group` command above for each username. Riders receive the group in their next token (sign in again, or the next token refresh).
+
+If the `AddRiderToGroupFailureAlarm` alarm fires, find the pool ID and username in the `AddRiderToGroupFunction` ERROR log and add the user with the same command.
 
 Use the matching pool's app client to obtain an ID token for API testing. The app client must allow `USER_PASSWORD_AUTH`; this backend's generated app clients do. For a management test user, set `MANAGEMENT_APP_CLIENT_ID` to the `CognitoAppClientIdOutput` value (or the supplied client ID), then run:
 

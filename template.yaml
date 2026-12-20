@@ -357,6 +357,8 @@ Resources:
           AttributeDataType: String
           Mutable: true
           Required: true
+      LambdaConfig:
+        PostConfirmation: !GetAtt AddRiderToGroupFunction.Arn
       UserPoolTags:
         Project: tour-data-api
         Environment: !Ref Environment
@@ -3813,6 +3815,66 @@ Resources:
             ApiId: !Ref TourDataApi
             Path: /v1/admin/usermgmt/users/{cognitoUserId}
             Method: PUT
+
+  # Rider pool PostConfirmation trigger: adds a self-registered rider to the RIDER group.
+  # Permission and policy are separate resources: inline function policies referencing
+  # the pool would be circular (pool -> function -> role -> pool).
+  AddRiderToGroupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/functions/users/
+      Handler: add_rider_to_group.lambda_handler
+      Description: Add a confirmed rider pool user to the RIDER group
+      Timeout: 5 # Cognito waits at most 5 seconds for a trigger
+      Layers:
+        - !Ref CommonLayer
+
+  AddRiderToGroupInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt AddRiderToGroupFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt RiderUserPool.Arn
+
+  AddRiderToGroupPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: add-rider-to-group
+      Roles:
+        - !Ref AddRiderToGroupFunctionRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: cognito-idp:AdminAddUserToGroup
+            Resource: !GetAtt RiderUserPool.Arn
+
+  # A rider whose group assignment failed has no API access until it is fixed.
+  AddRiderToGroupFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A confirmed rider could not be added to the RIDER group
+      Namespace: tour-data-api/Users
+      MetricName: RiderGroupAssignmentFailure
+      Dimensions:
+        - Name: Stack
+          Value: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      Tags:
+        - Key: Project
+          Value: tour-data-api
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Application
+          Value: TourRiderApp
+        - Key: ManagedBy
+          Value: SAM
 
   # ============================================================================
   # LAMBDA FUNCTIONS - NOTIFICATIONS

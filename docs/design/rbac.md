@@ -59,3 +59,5 @@ On Rider API check-in lists and event-progress reads, path `riderId` must match 
 ## Cognito ownership
 
 The backend SAM template creates and manages both platform pools: the management pool and the rider pool. The management pool is configurable to use an existing pool through the template parameters; the rider pool and its `RIDER` group are also defined in `template.yaml`. Cognito group creation and pool ownership are detailed in the [deployment guide](../guides/deployment.md#cognito-pools-test-users-and-groups).
+
+Permissions come only from group claims, so a rider pool user needs the `RIDER` group. Self-registered riders are added to it automatically by the rider pool's PostConfirmation trigger (`AddRiderToGroupFunction`), which runs on sign-up confirmation and again on forgot-password confirmation, repairing an earlier miss. The group appears in the rider's next token. Users created with `AdminCreateUser` are not added at creation; add them manually (the trigger adds one only if that user later completes a forgot-password reset). A failed assignment does not block confirmation: it is logged at ERROR and raises the `RiderGroupAssignmentFailure` alarm.
