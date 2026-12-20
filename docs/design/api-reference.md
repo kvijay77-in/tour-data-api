@@ -1,5 +1,5 @@
 # API reference
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-20_
 
 [← Architecture](architecture.md)
 
@@ -52,170 +52,170 @@ All routes below are shown with the deployed API version prefix (`/v1`).
 
 ### Endpoint Catalog
 
-| Domain | Method | Path | Purpose | Contract | Example | Mgmt App | Rider App |
-|---|---|---|---|---|---|---|---|
-| Config | GET | `/v1/config` | Get enabled app configuration items | [Config](#config) | [Example](#get-config) | ✅ | ✅ |
-| Tours | GET | `/v1/tours/active` | Get all currently active tours | [Tours](#tours) | [Example](#get-active-tours) | ✅ | ✅ |
-| Tours | GET | `/v1/tours/{tourId}` | Get tour details | [Tours](#tours) | [Example](#get-tour) | ✅ | ✅ |
-| Tours | GET | `/v1/tours` | List tours | [Tours](#tours) | [Example](#list-tours) | ✅ | ✅ |
-| Tours | POST | `/v1/tours` | Create tour, optionally provision tables | [Tours](#tours) | [Example](#create-tour) | ✅ | ❌ |
-| Tours | PUT | `/v1/tours` | Update tour and optionally provision it for the first time | [Tours](#tours) | [Example](#update-tour) | ✅ | ❌ |
-| Tours | PUT | `/v1/tours/{tourId}/provision` | Re-provision missing tour tables | [Tours](#tours) | [Example](#re-provision-tour-tables) | ✅ | ❌ |
-| Tours | POST | `/v1/tours/{tourId}/archive` | Archive tour | [Tours](#tours) | [Example](#archive-tour) | ✅ | ❌ |
-| Tours | GET | `/v1/tours/registration-open` | List tours open for registration | [Tour Registration](#tour-registration) | [Example](#list-tours-open-for-registration) | ❌ | ✅ |
-| Riders | POST | `/v1/riders/profile` | Create rider profile | [Riders](#riders) | [Example](#create-rider-profile) | ❌ | ✅ |
-| Riders | POST | `/v1/riders/profile/{profileId}` | Create rider profile | [Riders](#riders) | [Example](#create-rider-profile-with-path-profileid) | ❌ | ✅ |
-| Riders | GET | `/v1/riders/link/{cognitoUserName}` | Get linked profile ID for a Cognito username | [Riders](#riders) | [Example](#get-cognito-link) | ❌ | ✅ |
-| Riders | POST | `/v1/riders/link/{cognitoUserName}` | Create Cognito username to profile mapping | [Riders](#riders) | [Example](#create-cognito-link) | ❌ | ✅ |
-| Riders | DELETE | `/v1/riders/link/{cognitoUserName}` | Delete Cognito username to profile mapping | [Riders](#riders) | [Example](#delete-cognito-link) | ❌ | ✅ |
-| Riders | GET | `/v1/riders/profile/{profileId}` | Get rider profile | [Riders](#riders) | [Example](#get-rider-profile) | ✅ | ✅ |
-| Riders | GET | `/v1/profile/{profileId}/tours` | List rider tour participation info across all tours for a profile | [Riders](#riders) | [Example](#list-rider-tour-participations) | ✅ | ✅ |
-| Riders | GET | `/v1/profile/{profileId}/tours/{tourId}` | Get rider tour participation info | [Riders](#riders) | [Example](#get-rider-tour-participation) | ✅ | ✅ |
-| Riders | PUT | `/v1/riders/profile/{profileId}` | Update rider profile | [Riders](#riders) | [Example](#update-rider-profile) | ❌ | ✅ |
-| Riders | POST | `/v1/riders/profile/{profileId}/picture` | Get profile picture upload URL | [Riders](#riders) | [Example](#get-profile-picture-upload-url) | ❌ | ✅ |
-| Riders | GET | `/v1/riders/profile/{profileId}/picture` | Get profile picture download URL | [Riders](#riders) | [Example](#get-profile-picture-download-url) | ❌ | ✅ |
-| Riders | GET | `/v1/tours/{tourId}/riders` | List tour riders | [Riders](#riders) | [Example](#list-tour-riders) | ✅ | ❌ |
-| Riders | GET | `/v1/tours/{tourId}/riders/names` | List tour riders with riderId, name, and personalCode | [Riders](#riders) | [Example](#list-tour-rider-names) | ✅ | ❌ |
-| Riders | GET | `/v1/tours/{tourId}/riders/{riderId}` | Get tour rider | [Riders](#riders) | [Example](#get-tour-rider) | ✅ | ❌ |
-| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit` | Mark rider as exited from tour | [Riders](#riders) | [Example](#exit-rider) | ✅ | ❌ |
-| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit/cancel` | Cancel rider exit and restore previous status | [Riders](#riders) | [Example](#cancel-rider-exit) | ✅ | ❌ |
-| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/baggage/release` | Mark retained baggage as released back to the rider | [Riders](#riders) | [Example](#release-rider-baggage) | ✅ | ❌ |
-| Riders | GET | `/v1/tours/{tourId}/riders/{riderId}/statistics` | Get rider statistics | [Riders](#riders) | [Example](#get-rider-statistics) | ✅ | ❌ |
-| Rider profile files | POST | `/v1/riders/profile/{profileId}/attributes/{key}/upload` | Generate a configured profile-attribute upload URL | [Attribute upload/download](#attribute-uploaddownload-apis) | — | ✅ | ✅ |
-| Rider profile files | GET | `/v1/riders/profile/{profileId}/attributes/{key}/download` | Generate a configured profile-attribute download URL | [Attribute upload/download](#attribute-uploaddownload-apis) | — | ✅ | ✅ |
-| Artifacts | POST | `/v1/artifacts/tour/presign-upload` | Generate presigned upload URL for a tour artifact | [Artifacts](#artifacts) | [Example](#presign-tour-artifact-upload) | ✅ | ❌ |
-| Artifacts | POST | `/v1/artifacts/ride/presign-upload` | Generate presigned upload URL for a ride artifact | [Artifacts](#artifacts) | [Example](#presign-ride-artifact-upload) | ✅ | ❌ |
-| Artifacts | DELETE | `/v1/artifacts/tour/{tourId}/{artifactId}` | Delete a tour artifact | [Artifacts](#artifacts) | [Example](#delete-tour-artifact) | ✅ | ❌ |
-| Artifacts | DELETE | `/v1/artifacts/ride/{tourId}/{rideId}/{artifactId}` | Delete a ride artifact | [Artifacts](#artifacts) | [Example](#delete-ride-artifact) | ✅ | ❌ |
-| Artifacts | GET | `/v1/tours/{tourId}/artifacts` | Get tour artifacts manifest | [Artifacts](#artifacts) | [Example](#get-tour-artifacts) | ✅ | ✅ |
-| Artifacts | GET | `/v1/tours/{tourId}/rides/{rideId}/artifacts` | Get ride artifacts manifest | [Artifacts](#artifacts) | [Example](#get-ride-artifacts) | ✅ | ✅ |
-| Rides | GET | `/v1/tours/{tourId}/rides/today` | Get today's ride | [Rides](#rides) | [Example](#get-todays-ride) | ✅ | ✅ |
-| Rides | GET | `/v1/tours/{tourId}/rides` | List rides | [Rides](#rides) | [Example](#list-rides) | ✅ | ✅ |
-| Rides | GET | `/v1/tours/{tourId}/rides/{rideId}` | Get ride | [Rides](#rides) | [Example](#get-ride) | ✅ | ✅ |
-| Rides | POST | `/v1/tours/{tourId}/rides` | Create ride | [Rides](#rides) | [Example](#create-ride) | ✅ | ❌ |
-| Rides | PUT | `/v1/tours/{tourId}/rides/{rideId}` | Update ride | [Rides](#rides) | [Example](#update-ride) | ✅ | ❌ |
-| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/open` | Open pit stop stage | [Rides](#rides) | [Example](#open-pit-stop) | ✅ | ❌ |
-| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/close` | Close pit stop stage | [Rides](#rides) | [Example](#close-pit-stop) | ✅ | ❌ |
-| Rides | POST | `/v1/tours/{tourId}/rides/open` | Open today's ride | [Rides](#rides) | [Example](#open-todays-ride) | ✅ | ❌ |
-| Rides | POST | `/v1/tours/{tourId}/rides/start` | Start today's ride | [Rides](#rides) | [Example](#start-todays-ride) | ✅ | ❌ |
-| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/close` | Close ride | [Rides](#rides) | [Example](#close-ride) | ✅ | ❌ |
-| Check-Ins | POST | `/v1/tours/{tourId}/checkins` | Create check-in | [Check-Ins](#check-ins) | [Example](#create-check-in) | ✅ | ❌ |
-| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/checkins` | List ride check-ins | [Check-Ins](#check-ins) | [Example](#list-ride-check-ins) | ✅ | ❌ |
-| Check-Ins | GET | `/v1/tours/{tourId}/riders/{riderId}/checkins` | List all check-ins for a rider | [Check-Ins](#check-ins) | [Example](#list-rider-check-ins) | ✅ | ✅ |
-| Check-Ins | GET | `/v1/tours/{tourId}/riders/{riderId}/rides/{rideNo}/checkins` | List rider check-ins for a ride number | [Check-Ins](#check-ins) | [Example](#list-rider-check-ins-for-ride-number) | ✅ | ✅ |
-| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/checkins/{checkInId}/cancel` | Cancel check-in (special update) | [Check-Ins](#check-ins) | [Example](#cancel-check-in) | ✅ | ❌ |
-| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/self-checkins` | Create a check-in as the signed-in rider | [Check-Ins](#check-ins) | [Example](#rider-self-check-in) | ❌ | ✅ |
-| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/self-checkins/{checkInId}/cancel` | Cancel an eligible check-in owned by the signed-in rider | [Check-Ins](#check-ins) | [Example](#cancel-rider-self-check-in) | ❌ | ✅ |
-| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/dashboard` | Get dashboard payload | [Check-Ins](#check-ins) | [Example](#get-ride-dashboard) | ✅ | ❌ |
-| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/dashboard/progress` | Get lightweight dashboard progress payload | [Check-Ins](#check-ins) | [Example](#get-ride-dashboard-progress) | ✅ | ❌ |
-| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/riders/{riderId}/details` | Get rider popup details for selected ride | [Check-Ins](#check-ins) | [Example](#get-rider-ride-details) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events` | List event definitions | [Events](#events) | [Example](#list-events) | ✅ | ✅ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}` | Get event definition | [Events](#events) | [Example](#get-event) | ✅ | ✅ |
-| Events | POST | `/v1/tours/{tourId}/events` | Create event definition | [Events](#events) | [Example](#create-event) | ✅ | ❌ |
-| Events | PUT | `/v1/tours/{tourId}/events/{eventId}` | Update event definition | [Events](#events) | [Example](#update-event) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences` | List occurrences | [Events](#events) | [Example](#list-occurrences) | ✅ | ✅ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | Get occurrence | [Events](#events) | [Example](#get-occurrence) | ✅ | ✅ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences` | Create occurrence | [Events](#events) | [Example](#create-occurrence) | ✅ | ❌ |
-| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | Update occurrence | [Events](#events) | [Example](#update-occurrence) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | Get activity overrides | [Events](#events) | [Example](#get-activity-overrides) | ✅ | ❌ |
-| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | Update activity overrides | [Events](#events) | [Example](#update-activity-override) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/start` | Start occurrence | [Events](#events) | [Example](#start-occurrence) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/complete` | Complete occurrence | [Events](#events) | [Example](#complete-occurrence) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/cancel` | Cancel occurrence | [Events](#events) | [Example](#cancel-occurrence) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records` | Create activity record | [Events](#events) | [Example](#create-activity-record) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records/{recordId}/cancel` | Cancel activity record | [Events](#events) | [Example](#cancel-activity-record) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | Register the signed-in rider | [Events](#events) | [Example](#rider-event-registration) | ❌ | ✅ |
-| Events | DELETE | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | Unregister the signed-in rider | [Events](#events) | [Example](#rider-event-unregistration) | ❌ | ✅ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations` | List occurrence registrations | [Events](#events) | [Example](#list-event-registrations) | ✅ | ❌ |
-| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | Register a rider as staff | [Events](#events) | [Example](#staff-register-event-rider) | ✅ | ❌ |
-| Events | DELETE | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | Unregister a rider as staff | [Events](#events) | [Example](#staff-unregister-event-rider) | ✅ | ❌ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records` | Record an activity as the signed-in rider | [Events](#events) | [Example](#rider-self-record) | ❌ | ✅ |
-| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records/{recordId}/cancel` | Cancel the signed-in rider's activity record | [Events](#events) | [Example](#cancel-rider-self-record) | ❌ | ✅ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard` | Get event dashboard | [Events](#events) | [Example](#get-event-dashboard) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard/progress` | Get event dashboard progress | [Events](#events) | [Example](#get-event-dashboard-progress) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/reconciliation` | Get event reconciliation payload | [Events](#events) | [Example](#get-event-reconciliation) | ✅ | ❌ |
-| Events | GET | `/v1/tours/{tourId}/events/bootstrap` | Get caller-aware event bootstrap payload | [Events](#events) | [Example](#get-event-bootstrap) | ✅ | ✅ |
-| Events | GET | `/v1/tours/{tourId}/riders/{riderId}/events/progress` | Get rider event progress | [Events](#events) | [Example](#get-rider-event-progress) | ✅ | ✅ |
-| Applicants | GET | `/v1/tours/{tourId}/applicants` | List tour applicants | [Tour Registration](#tour-registration) | [Example](#list-tour-applicants) | ✅ | ❌ |
-| Applicants | GET | `/v1/tours/{tourId}/applicants/{preRegistrationId}` | Get tour applicant | [Tour Registration](#tour-registration) | [Example](#get-tour-applicant) | ✅ | ❌ |
-| Applicants | GET | `/v1/tours/{tourId}/applicants/me` | Get the signed-in rider's application | [Tour Registration](#tour-registration) | [Example](#get-my-application) | ❌ | ✅ |
-| Hotels | GET | `/v1/tours/{tourId}/hotels` | List hotels | [Hotels](#hotels) | [Example](#list-hotels) | ✅ | ❌ |
-| Hotels | POST | `/v1/tours/{tourId}/hotels` | Create hotel | [Hotels](#hotels) | [Example](#create-hotel) | ✅ | ❌ |
-| Hotels | PUT | `/v1/tours/{tourId}/hotels/{hotelId}` | Update hotel | [Hotels](#hotels) | [Example](#update-hotel) | ✅ | ❌ |
-| Hotels | GET | `/v1/tours/{tourId}/hotelstays` | List hotel stays by date | [Hotels](#hotels) | [Example](#list-hotel-stays-by-date) | ✅ | ❌ |
-| Hotels | GET | `/v1/tours/{tourId}/riders/{riderId}/hotelstays` | List hotel stays for a rider | [Hotels](#hotels) | [Example](#list-hotel-stays-for-rider) | ✅ | ✅ |
-| Hotels | GET | `/v1/tours/{tourId}/hotels/{hotelId}/hotelstays` | List hotel stays for a hotel (optionally by date) | [Hotels](#hotels) | [Example](#list-hotel-stays-for-hotel) | ✅ | ❌ |
-| Hotels | PUT | `/v1/tours/{tourId}/hotelstays/{stayDate}/{riderId}` | Upsert a single-night room allocation | [Hotels](#hotels) | [Example](#upsert-hotel-stay) | ✅ | ❌ |
-| Hotels | POST | `/v1/tours/{tourId}/hotelstays/uploads/presign` | Generate upload URL for hotel allocations CSV | [Hotels](#hotels) | [Example](#presign-hotel-allocation-upload) | ✅ | ❌ |
-| Hotels | GET | `/v1/tours/{tourId}/hotelstays/uploads/{uploadId}` | Get hotel allocation upload status | [Hotels](#hotels) | [Example](#get-hotel-allocation-upload-status) | ✅ | ❌ |
-| Users | GET | `/v1/users/me` | Get current user claims | [Users](#users) | [Example](#get-current-user) | ✅ | ✅ |
-| Users | GET | `/v1/users/cognito` | List Cognito users with only `sub` and `name` | [Users](#users) | [Example](#list-cognito-users) | ✅ | ❌ |
-| Users | GET | `/v1/tours/{tourId}/users` | List tour users | [Users](#users) | [Example](#list-tour-users) | ✅ | ❌ |
-| Users | GET | `/v1/tours/{tourId}/users/me` | Get current user's Tour specific details | [Users](#users) | [Example](#get-current-tour-user) | ✅ | ❌ |
-| Users | POST | `/v1/tours/{tourId}/users` | Create a tour-scoped user assignment | [Users](#users) | [Example](#create-tour-user) | ✅ | ❌ |
-| Users | PUT | `/v1/tours/{tourId}/users/{userId}` | Update a tour-scoped user assignment | [Users](#users) | [Example](#update-tour-user) | ✅ | ❌ |
-| Admin UserMgmt | GET | `/v1/admin/usermgmt/roles` | List assignable Cognito groups | [Admin User Management](#admin-user-management) | [Example](#list-role-groups) | ✅ | ❌ |
-| Admin UserMgmt | GET | `/v1/admin/usermgmt/users` | List Cognito users with roles | [Admin User Management](#admin-user-management) | [Example](#list-managed-users) | ✅ | ❌ |
-| Admin UserMgmt | POST | `/v1/admin/usermgmt/users` | Create Cognito user and assign roles | [Admin User Management](#admin-user-management) | [Example](#create-managed-user) | ✅ | ❌ |
-| Admin UserMgmt | POST | `/v1/admin/usermgmt/users/{cognitoUserId}/enable` | Enable Cognito user | [Admin User Management](#admin-user-management) | [Example](#enable-managed-user) | ✅ | ❌ |
-| Admin UserMgmt | POST | `/v1/admin/usermgmt/users/{cognitoUserId}/disable` | Disable Cognito user | [Admin User Management](#admin-user-management) | [Example](#disable-managed-user) | ✅ | ❌ |
-| Admin UserMgmt | DELETE | `/v1/admin/usermgmt/users/{cognitoUserId}` | Delete Cognito user | [Admin User Management](#admin-user-management) | [Example](#delete-managed-user) | ✅ | ❌ |
-| Admin UserMgmt | PUT | `/v1/admin/usermgmt/users/{cognitoUserId}` | Update Cognito profile and roles | [Admin User Management](#admin-user-management) | [Example](#update-managed-user) | ✅ | ❌ |
-| Admin Profile Config | GET | `/v1/admin/config/{configType}` | List rider profile and ID sequence configuration entries | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
-| Admin Riders | GET | `/v1/admin/riders/profiles` | Search rider profiles for personal-code administration | [Tour Registration](#tour-registration) | [Example](#search-rider-profiles) | ✅ | ❌ |
-| Admin Riders | PUT | `/v1/admin/riders/profile/{profileId}/personal-code` | Set or clear a profile's personal code | [Tour Registration](#tour-registration) | [Example](#update-personal-code) | ✅ | ❌ |
-| Admin Profile Config | PUT | `/v1/admin/config/{configType}/{configId}` | Create or update a rider profile configuration entry | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
-| Notifications | POST | `/v1/notifications/devices` | Register/refresh current user device token | [Notifications](#notifications) | [Example](#register-device) | ✅ | ✅ |
-| Notifications | DELETE | `/v1/notifications/devices/{token}` | Delete current user device token | [Notifications](#notifications) | [Example](#delete-device) | ✅ | ✅ |
-| Notifications | GET | `/v1/notifications` | List inbox notifications | [Notifications](#notifications) | [Example](#list-notifications) | ✅ | ✅ |
-| Notifications | GET | `/v1/notifications/unread-count` | Get unread count | [Notifications](#notifications) | [Example](#get-unread-count) | ✅ | ✅ |
-| Notifications | PUT | `/v1/notifications/read` | Mark inbox as read up to timestamp | [Notifications](#notifications) | [Example](#mark-notifications-read) | ✅ | ✅ |
-| Notifications | POST | `/v1/notifications` | Trigger manual announcement via rule | [Notifications](#notifications) | [Example](#create-notification-manual-announce) | ✅ | ❌ |
-| Notifications | POST | `/v1/notifications/reminders` | Trigger a ride, event or applicant-activity reminder | [Notifications](#notifications) | [Example](#send-check-in-reminder) | ✅ | ❌ |
-| Notifications | GET | `/v1/admin/notification-rules` | List notification rules | [Notifications](#notifications) | [Example](#list-notification-rules) | ✅ | ❌ |
-| Notifications | GET | `/v1/admin/notification-rules/{ruleId}` | Get notification rule | [Notifications](#notifications) | [Example](#get-notification-rule) | ✅ | ❌ |
-| Notifications | POST | `/v1/admin/notification-rules` | Create notification rule | [Notifications](#notifications) | [Example](#create-notification-rule) | ✅ | ❌ |
-| Notifications | PUT | `/v1/admin/notification-rules/{ruleId}` | Update notification rule | [Notifications](#notifications) | [Example](#update-notification-rule) | ✅ | ❌ |
-| Notifications | DELETE | `/v1/admin/notification-rules/{ruleId}` | Delete notification rule | [Notifications](#notifications) | [Example](#delete-notification-rule) | ✅ | ❌ |
-| Notifications (legacy) | GET | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification list; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ✅ |
-| Notifications (legacy) | POST | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification creation; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ✅ |
-| Notifications (legacy) | PUT | `/v1/tours/{tourId}/notifications/{notificationId}` | Legacy per-tour read-state update; unsupported by the current table schema | [Notifications](#notifications) | — | ✅ | ❌ |
-| Payments | GET | `/v1/payments/config` | Get the payment switch, mode and merchant display name | [Payments](#payments) | [Example](#get-payment-config) | ✅ | ✅ |
-| Payments | POST | `/v1/tours/{tourId}/payments/orders` | Start paying for an activity | [Payments](#payments) | [Example](#create-activity-payment-order) | ❌ | ✅ |
-| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/attempts` | Pay a request, or retry a payment | [Payments](#payments) | [Example](#create-payment-attempt) | ❌ | ✅ |
-| Payments | GET | `/v1/tours/{tourId}/payments/orders/{orderId}` | Get one order (rider: own; management: with timeline) | [Payments](#payments) | [Example](#get-payment-order) | ✅ | ✅ |
-| Payments | GET | `/v1/tours/{tourId}/payments/me` | List the rider's orders for a tour | [Payments](#payments) | [Example](#list-my-tour-payments) | ❌ | ✅ |
-| Payments | GET | `/v1/payments/me` | List the rider's orders across tours | [Payments](#payments) | [Example](#list-my-payments) | ❌ | ✅ |
-| Payments | POST | `/v1/payments/mock/simulate` | Drive a mock gateway outcome (dev and test) | [Payments](#payments) | [Example](#simulate-mock-payment) | ✅ | ✅ |
-| Payments | GET | `/v1/payments/settings` | Get payment settings | [Payments](#payments) | [Example](#get-payment-settings) | ✅ | ❌ |
-| Payments | PUT | `/v1/payments/settings` | Update payment settings (switch, mode, tuning) | [Payments](#payments) | [Example](#update-payment-settings) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/merchant` | Get the merchant account and credential status | [Payments](#payments) | [Example](#get-payment-merchant) | ✅ | ❌ |
-| Payments | PUT | `/v1/payments/merchant` | Update the merchant account | [Payments](#payments) | [Example](#update-payment-merchant) | ✅ | ❌ |
-| Payments | PUT | `/v1/tours/{tourId}/payments/enabled` | Enable or disable payments for a tour | [Payments](#payments) | [Example](#set-tour-payments-enabled) | ✅ | ❌ |
-| Payments | GET | `/v1/tours/{tourId}/payments/summary` | Get payment totals for a tour | [Payments](#payments) | [Example](#get-payment-summary) | ✅ | ❌ |
-| Payments | GET | `/v1/tours/{tourId}/payments/orders` | List and search a tour's orders | [Payments](#payments) | [Example](#list-payment-orders) | ✅ | ❌ |
-| Payments | GET | `/v1/tours/{tourId}/payments/export` | Export a tour's orders as CSV | [Payments](#payments) | [Example](#export-payment-orders) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/offline-payments` | Record a cash or bank-transfer payment | [Payments](#payments) | [Example](#record-offline-payment) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/requests` | Request a payment from participants | [Payments](#payments) | [Example](#create-payment-requests) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/requests/{orderId}/cancel` | Cancel an unpaid request | [Payments](#payments) | [Example](#cancel-payment-request) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/reminders` | Send a payment due reminder | [Payments](#payments) | [Example](#send-payment-reminder) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds` | Refund all or part of a payment | [Payments](#payments) | [Example](#create-refund) | ✅ | ❌ |
-| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | Retry a failed gateway refund | [Payments](#payments) | [Example](#retry-refund) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/exceptions` | List cases that need an organizer | [Payments](#payments) | [Example](#list-payment-exceptions) | ✅ | ❌ |
-| Payments | POST | `/v1/payments/exceptions/{exceptionId}/resolve` | Resolve an exception with a note | [Payments](#payments) | [Example](#resolve-payment-exception) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/settlements` | List gateway settlements | [Payments](#payments) | [Example](#list-settlements) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/settlements/{settlementId}` | Get a settlement with its lines | [Payments](#payments) | [Example](#get-settlement) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/bank-formats` | List bank CSV formats | [Payments](#payments) | [Example](#list-bank-formats) | ✅ | ❌ |
-| Payments | PUT | `/v1/payments/bank-formats/{formatId}` | Create or update a bank CSV format | [Payments](#payments) | [Example](#update-bank-format) | ✅ | ❌ |
-| Payments | POST | `/v1/payments/bank-uploads` | Get an upload URL for a bank statement | [Payments](#payments) | [Example](#create-bank-upload) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/bank-uploads` | List bank statement uploads | [Payments](#payments) | [Example](#list-bank-uploads) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/bank-uploads/{uploadId}` | Get upload status and row errors | [Payments](#payments) | [Example](#get-bank-upload) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/bank-lines` | List bank statement lines | [Payments](#payments) | [Example](#list-bank-lines) | ✅ | ❌ |
-| Payments | POST | `/v1/payments/bank-lines/{lineId}/match` | Match a line manually or confirm a suggestion | [Payments](#payments) | [Example](#match-bank-line) | ✅ | ❌ |
-| Payments | POST | `/v1/payments/bank-lines/{lineId}/unmatch` | Undo a match | [Payments](#payments) | [Example](#unmatch-bank-line) | ✅ | ❌ |
-| Payments | POST | `/v1/payments/bank-lines/{lineId}/ignore` | Ignore a line with a reason | [Payments](#payments) | [Example](#ignore-bank-line) | ✅ | ❌ |
-| Payments | GET | `/v1/payments/reconciliation/report` | Get the reconciliation report | [Payments](#payments) | [Example](#get-reconciliation-report) | ✅ | ❌ |
-| Payments callback | POST | `/v1/payments/callbacks/{provider}` | Gateway provider webhook (public, signature-verified) | [Payments](#payments) | [Example](#payment-gateway-callback) | ❌ | ❌ |
+| Domain | Method | Path | Purpose | Function name | Contract | Example | Mgmt App | Rider App |
+|---|---|---|---|---|---|---|---|---|
+| Config | GET | `/v1/config` | Get enabled app configuration items | [config/get_config.py](../../src/functions/config/get_config.py) | [Config](#config) | [Example](#get-config) | ✅ | ✅ |
+| Tours | GET | `/v1/tours/active` | Get all currently active tours | [tours/get_active.py](../../src/functions/tours/get_active.py) | [Tours](#tours) | [Example](#get-active-tours) | ✅ | ✅ |
+| Tours | GET | `/v1/tours/{tourId}` | Get tour details | [tours/get_tour.py](../../src/functions/tours/get_tour.py) | [Tours](#tours) | [Example](#get-tour) | ✅ | ✅ |
+| Tours | GET | `/v1/tours` | List tours | [tours/list_tours.py](../../src/functions/tours/list_tours.py) | [Tours](#tours) | [Example](#list-tours) | ✅ | ✅ |
+| Tours | POST | `/v1/tours` | Create tour, optionally provision tables | [tours/create_tour.py](../../src/functions/tours/create_tour.py) | [Tours](#tours) | [Example](#create-tour) | ✅ | ❌ |
+| Tours | PUT | `/v1/tours` | Update tour and optionally provision it for the first time | [tours/update_tour.py](../../src/functions/tours/update_tour.py) | [Tours](#tours) | [Example](#update-tour) | ✅ | ❌ |
+| Tours | PUT | `/v1/tours/{tourId}/provision` | Re-provision missing tour tables | [tours/provision_tour.py](../../src/functions/tours/provision_tour.py) | [Tours](#tours) | [Example](#re-provision-tour-tables) | ✅ | ❌ |
+| Tours | POST | `/v1/tours/{tourId}/archive` | Archive tour | [tours/archive_tour.py](../../src/functions/tours/archive_tour.py) | [Tours](#tours) | [Example](#archive-tour) | ✅ | ❌ |
+| Tours | GET | `/v1/tours/registration-open` | List tours open for registration | [tours/list_registration_open.py](../../src/functions/tours/list_registration_open.py) | [Tour Registration](#tour-registration) | [Example](#list-tours-open-for-registration) | ❌ | ✅ |
+| Riders | POST | `/v1/riders/profile` | Create rider profile | [riders/create_rider_profile.py](../../src/functions/riders/create_rider_profile.py) | [Riders](#riders) | [Example](#create-rider-profile) | ❌ | ✅ |
+| Riders | POST | `/v1/riders/profile/{profileId}` | Create rider profile | [riders/create_rider_profile.py](../../src/functions/riders/create_rider_profile.py) | [Riders](#riders) | [Example](#create-rider-profile-with-path-profileid) | ❌ | ✅ |
+| Riders | GET | `/v1/riders/link/{cognitoUserName}` | Get linked profile ID for a Cognito username | [riders/link_rider_cognito_user.py](../../src/functions/riders/link_rider_cognito_user.py) | [Riders](#riders) | [Example](#get-cognito-link) | ❌ | ✅ |
+| Riders | POST | `/v1/riders/link/{cognitoUserName}` | Create Cognito username to profile mapping | [riders/link_rider_cognito_user.py](../../src/functions/riders/link_rider_cognito_user.py) | [Riders](#riders) | [Example](#create-cognito-link) | ❌ | ✅ |
+| Riders | DELETE | `/v1/riders/link/{cognitoUserName}` | Delete Cognito username to profile mapping | [riders/link_rider_cognito_user.py](../../src/functions/riders/link_rider_cognito_user.py) | [Riders](#riders) | [Example](#delete-cognito-link) | ❌ | ✅ |
+| Riders | GET | `/v1/riders/profile/{profileId}` | Get rider profile | [riders/get_rider_profile.py](../../src/functions/riders/get_rider_profile.py) | [Riders](#riders) | [Example](#get-rider-profile) | ✅ | ✅ |
+| Riders | GET | `/v1/profile/{profileId}/tours` | List rider tour participation info across all tours for a profile | [riders/get_rider_tours.py](../../src/functions/riders/get_rider_tours.py) | [Riders](#riders) | [Example](#list-rider-tour-participations) | ✅ | ✅ |
+| Riders | GET | `/v1/profile/{profileId}/tours/{tourId}` | Get rider tour participation info | [riders/get_rider_tour.py](../../src/functions/riders/get_rider_tour.py) | [Riders](#riders) | [Example](#get-rider-tour-participation) | ✅ | ✅ |
+| Riders | PUT | `/v1/riders/profile/{profileId}` | Update rider profile | [riders/update_rider_profile.py](../../src/functions/riders/update_rider_profile.py) | [Riders](#riders) | [Example](#update-rider-profile) | ❌ | ✅ |
+| Riders | POST | `/v1/riders/profile/{profileId}/picture` | Get profile picture upload URL | [riders/upload_profile_picture.py](../../src/functions/riders/upload_profile_picture.py) | [Riders](#riders) | [Example](#get-profile-picture-upload-url) | ❌ | ✅ |
+| Riders | GET | `/v1/riders/profile/{profileId}/picture` | Get profile picture download URL | [riders/get_profile_picture.py](../../src/functions/riders/get_profile_picture.py) | [Riders](#riders) | [Example](#get-profile-picture-download-url) | ❌ | ✅ |
+| Riders | GET | `/v1/tours/{tourId}/riders` | List tour riders | [riders/get_tour_riders.py](../../src/functions/riders/get_tour_riders.py) | [Riders](#riders) | [Example](#list-tour-riders) | ✅ | ❌ |
+| Riders | GET | `/v1/tours/{tourId}/riders/names` | List tour riders with riderId, name, and personalCode | [riders/get_tour_rider_names.py](../../src/functions/riders/get_tour_rider_names.py) | [Riders](#riders) | [Example](#list-tour-rider-names) | ✅ | ❌ |
+| Riders | GET | `/v1/tours/{tourId}/riders/{riderId}` | Get tour rider | [riders/get_tour_rider.py](../../src/functions/riders/get_tour_rider.py) | [Riders](#riders) | [Example](#get-tour-rider) | ✅ | ❌ |
+| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit` | Mark rider as exited from tour | [riders/exit_tour_rider.py](../../src/functions/riders/exit_tour_rider.py) | [Riders](#riders) | [Example](#exit-rider) | ✅ | ❌ |
+| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/exit/cancel` | Cancel rider exit and restore previous status | [riders/cancel_rider_exit.py](../../src/functions/riders/cancel_rider_exit.py) | [Riders](#riders) | [Example](#cancel-rider-exit) | ✅ | ❌ |
+| Riders | POST | `/v1/tours/{tourId}/riders/{riderId}/baggage/release` | Mark retained baggage as released back to the rider | [riders/release_rider_baggage.py](../../src/functions/riders/release_rider_baggage.py) | [Riders](#riders) | [Example](#release-rider-baggage) | ✅ | ❌ |
+| Riders | GET | `/v1/tours/{tourId}/riders/{riderId}/statistics` | Get rider statistics | [riders/get_rider_statistics.py](../../src/functions/riders/get_rider_statistics.py) | [Riders](#riders) | [Example](#get-rider-statistics) | ✅ | ❌ |
+| Rider profile files | POST | `/v1/riders/profile/{profileId}/attributes/{key}/upload` | Generate a configured profile-attribute upload URL | [riders/upload_profile_attribute_file.py](../../src/functions/riders/upload_profile_attribute_file.py) | [Attribute upload/download](#attribute-uploaddownload-apis) | — | ✅ | ✅ |
+| Rider profile files | GET | `/v1/riders/profile/{profileId}/attributes/{key}/download` | Generate a configured profile-attribute download URL | [riders/download_profile_attribute_file.py](../../src/functions/riders/download_profile_attribute_file.py) | [Attribute upload/download](#attribute-uploaddownload-apis) | — | ✅ | ✅ |
+| Artifacts | POST | `/v1/artifacts/tour/presign-upload` | Generate presigned upload URL for a tour artifact | [artifacts/presign_tour_artifact_upload.py](../../src/functions/artifacts/presign_tour_artifact_upload.py) | [Artifacts](#artifacts) | [Example](#presign-tour-artifact-upload) | ✅ | ❌ |
+| Artifacts | POST | `/v1/artifacts/ride/presign-upload` | Generate presigned upload URL for a ride artifact | [artifacts/presign_ride_artifact_upload.py](../../src/functions/artifacts/presign_ride_artifact_upload.py) | [Artifacts](#artifacts) | [Example](#presign-ride-artifact-upload) | ✅ | ❌ |
+| Artifacts | DELETE | `/v1/artifacts/tour/{tourId}/{artifactId}` | Delete a tour artifact | [artifacts/delete_tour_artifact.py](../../src/functions/artifacts/delete_tour_artifact.py) | [Artifacts](#artifacts) | [Example](#delete-tour-artifact) | ✅ | ❌ |
+| Artifacts | DELETE | `/v1/artifacts/ride/{tourId}/{rideId}/{artifactId}` | Delete a ride artifact | [artifacts/delete_ride_artifact.py](../../src/functions/artifacts/delete_ride_artifact.py) | [Artifacts](#artifacts) | [Example](#delete-ride-artifact) | ✅ | ❌ |
+| Artifacts | GET | `/v1/tours/{tourId}/artifacts` | Get tour artifacts manifest | [artifacts/get_tour_artifacts.py](../../src/functions/artifacts/get_tour_artifacts.py) | [Artifacts](#artifacts) | [Example](#get-tour-artifacts) | ✅ | ✅ |
+| Artifacts | GET | `/v1/tours/{tourId}/rides/{rideId}/artifacts` | Get ride artifacts manifest | [artifacts/get_ride_artifacts.py](../../src/functions/artifacts/get_ride_artifacts.py) | [Artifacts](#artifacts) | [Example](#get-ride-artifacts) | ✅ | ✅ |
+| Rides | GET | `/v1/tours/{tourId}/rides/today` | Get today's ride | [rides/get_todays_ride.py](../../src/functions/rides/get_todays_ride.py) | [Rides](#rides) | [Example](#get-todays-ride) | ✅ | ✅ |
+| Rides | GET | `/v1/tours/{tourId}/rides` | List rides | [rides/list_rides.py](../../src/functions/rides/list_rides.py) | [Rides](#rides) | [Example](#list-rides) | ✅ | ✅ |
+| Rides | GET | `/v1/tours/{tourId}/rides/{rideId}` | Get ride | [rides/get_ride.py](../../src/functions/rides/get_ride.py) | [Rides](#rides) | [Example](#get-ride) | ✅ | ✅ |
+| Rides | POST | `/v1/tours/{tourId}/rides` | Create ride | [rides/create_ride.py](../../src/functions/rides/create_ride.py) | [Rides](#rides) | [Example](#create-ride) | ✅ | ❌ |
+| Rides | PUT | `/v1/tours/{tourId}/rides/{rideId}` | Update ride | [rides/update_ride.py](../../src/functions/rides/update_ride.py) | [Rides](#rides) | [Example](#update-ride) | ✅ | ❌ |
+| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/open` | Open pit stop stage | [rides/open_pit_stop.py](../../src/functions/rides/open_pit_stop.py) | [Rides](#rides) | [Example](#open-pit-stop) | ✅ | ❌ |
+| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/stages/{stageNumber}/pitstop/close` | Close pit stop stage | [rides/close_pit_stop.py](../../src/functions/rides/close_pit_stop.py) | [Rides](#rides) | [Example](#close-pit-stop) | ✅ | ❌ |
+| Rides | POST | `/v1/tours/{tourId}/rides/open` | Open today's ride | [rides/open_ride.py](../../src/functions/rides/open_ride.py) | [Rides](#rides) | [Example](#open-todays-ride) | ✅ | ❌ |
+| Rides | POST | `/v1/tours/{tourId}/rides/start` | Start today's ride | [rides/start_ride.py](../../src/functions/rides/start_ride.py) | [Rides](#rides) | [Example](#start-todays-ride) | ✅ | ❌ |
+| Rides | POST | `/v1/tours/{tourId}/rides/{rideId}/close` | Close ride | [rides/close_ride.py](../../src/functions/rides/close_ride.py) | [Rides](#rides) | [Example](#close-ride) | ✅ | ❌ |
+| Check-Ins | POST | `/v1/tours/{tourId}/checkins` | Create check-in | [checkins/create_checkin.py](../../src/functions/checkins/create_checkin.py) | [Check-Ins](#check-ins) | [Example](#create-check-in) | ✅ | ❌ |
+| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/checkins` | List ride check-ins | [checkins/get_ride_checkins.py](../../src/functions/checkins/get_ride_checkins.py) | [Check-Ins](#check-ins) | [Example](#list-ride-check-ins) | ✅ | ❌ |
+| Check-Ins | GET | `/v1/tours/{tourId}/riders/{riderId}/checkins` | List all check-ins for a rider | [checkins/get_rider_checkins.py](../../src/functions/checkins/get_rider_checkins.py) | [Check-Ins](#check-ins) | [Example](#list-rider-check-ins) | ✅ | ✅ |
+| Check-Ins | GET | `/v1/tours/{tourId}/riders/{riderId}/rides/{rideNo}/checkins` | List rider check-ins for a ride number | [checkins/get_rider_ride_checkins.py](../../src/functions/checkins/get_rider_ride_checkins.py) | [Check-Ins](#check-ins) | [Example](#list-rider-check-ins-for-ride-number) | ✅ | ✅ |
+| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/checkins/{checkInId}/cancel` | Cancel check-in (special update) | [checkins/cancel_checkin.py](../../src/functions/checkins/cancel_checkin.py) | [Check-Ins](#check-ins) | [Example](#cancel-check-in) | ✅ | ❌ |
+| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/self-checkins` | Create a check-in as the signed-in rider | [checkins/self_checkin.py](../../src/functions/checkins/self_checkin.py) | [Check-Ins](#check-ins) | [Example](#rider-self-check-in) | ❌ | ✅ |
+| Check-Ins | POST | `/v1/tours/{tourId}/rides/{rideId}/self-checkins/{checkInId}/cancel` | Cancel an eligible check-in owned by the signed-in rider | [checkins/cancel_self_checkin.py](../../src/functions/checkins/cancel_self_checkin.py) | [Check-Ins](#check-ins) | [Example](#cancel-rider-self-check-in) | ❌ | ✅ |
+| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/dashboard` | Get dashboard payload | [checkins/get_dashboard_data.py](../../src/functions/checkins/get_dashboard_data.py) | [Check-Ins](#check-ins) | [Example](#get-ride-dashboard) | ✅ | ❌ |
+| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/dashboard/progress` | Get lightweight dashboard progress payload | [checkins/get_dashboard_progress.py](../../src/functions/checkins/get_dashboard_progress.py) | [Check-Ins](#check-ins) | [Example](#get-ride-dashboard-progress) | ✅ | ❌ |
+| Check-Ins | GET | `/v1/tours/{tourId}/rides/{rideId}/riders/{riderId}/details` | Get rider popup details for selected ride | [riders/get_rider_ride_details.py](../../src/functions/riders/get_rider_ride_details.py) | [Check-Ins](#check-ins) | [Example](#get-rider-ride-details) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events` | List event definitions | [events/list_events.py](../../src/functions/events/list_events.py) | [Events](#events) | [Example](#list-events) | ✅ | ✅ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}` | Get event definition | [events/get_event.py](../../src/functions/events/get_event.py) | [Events](#events) | [Example](#get-event) | ✅ | ✅ |
+| Events | POST | `/v1/tours/{tourId}/events` | Create event definition | [events/create_event.py](../../src/functions/events/create_event.py) | [Events](#events) | [Example](#create-event) | ✅ | ❌ |
+| Events | PUT | `/v1/tours/{tourId}/events/{eventId}` | Update event definition | [events/update_event.py](../../src/functions/events/update_event.py) | [Events](#events) | [Example](#update-event) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences` | List occurrences | [events/list_occurrences.py](../../src/functions/events/list_occurrences.py) | [Events](#events) | [Example](#list-occurrences) | ✅ | ✅ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | Get occurrence | [events/get_occurrence.py](../../src/functions/events/get_occurrence.py) | [Events](#events) | [Example](#get-occurrence) | ✅ | ✅ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences` | Create occurrence | [events/create_occurrence.py](../../src/functions/events/create_occurrence.py) | [Events](#events) | [Example](#create-occurrence) | ✅ | ❌ |
+| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}` | Update occurrence | [events/update_occurrence.py](../../src/functions/events/update_occurrence.py) | [Events](#events) | [Example](#update-occurrence) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | Get activity overrides | [events/get_activity_overrides.py](../../src/functions/events/get_activity_overrides.py) | [Events](#events) | [Example](#get-activity-overrides) | ✅ | ❌ |
+| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/activity-overrides` | Update activity overrides | [events/update_activity_overrides.py](../../src/functions/events/update_activity_overrides.py) | [Events](#events) | [Example](#update-activity-override) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/start` | Start occurrence | [events/start_occurrence.py](../../src/functions/events/start_occurrence.py) | [Events](#events) | [Example](#start-occurrence) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/complete` | Complete occurrence | [events/complete_occurrence.py](../../src/functions/events/complete_occurrence.py) | [Events](#events) | [Example](#complete-occurrence) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/cancel` | Cancel occurrence | [events/cancel_occurrence.py](../../src/functions/events/cancel_occurrence.py) | [Events](#events) | [Example](#cancel-occurrence) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records` | Create activity record | [events/create_activity_record.py](../../src/functions/events/create_activity_record.py) | [Events](#events) | [Example](#create-activity-record) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/records/{recordId}/cancel` | Cancel activity record | [events/cancel_activity_record.py](../../src/functions/events/cancel_activity_record.py) | [Events](#events) | [Example](#cancel-activity-record) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | Register the signed-in rider | [events/register_self.py](../../src/functions/events/register_self.py) | [Events](#events) | [Example](#rider-event-registration) | ❌ | ✅ |
+| Events | DELETE | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registration` | Unregister the signed-in rider | [events/unregister_self.py](../../src/functions/events/unregister_self.py) | [Events](#events) | [Example](#rider-event-unregistration) | ❌ | ✅ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations` | List occurrence registrations | [events/list_registrations.py](../../src/functions/events/list_registrations.py) | [Events](#events) | [Example](#list-event-registrations) | ✅ | ❌ |
+| Events | PUT | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | Register a rider as staff | [events/staff_register_rider.py](../../src/functions/events/staff_register_rider.py) | [Events](#events) | [Example](#staff-register-event-rider) | ✅ | ❌ |
+| Events | DELETE | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/registrations/{riderId}` | Unregister a rider as staff | [events/staff_unregister_rider.py](../../src/functions/events/staff_unregister_rider.py) | [Events](#events) | [Example](#staff-unregister-event-rider) | ✅ | ❌ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records` | Record an activity as the signed-in rider | [events/create_self_record.py](../../src/functions/events/create_self_record.py) | [Events](#events) | [Example](#rider-self-record) | ❌ | ✅ |
+| Events | POST | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/self-records/{recordId}/cancel` | Cancel the signed-in rider's activity record | [events/cancel_self_record.py](../../src/functions/events/cancel_self_record.py) | [Events](#events) | [Example](#cancel-rider-self-record) | ❌ | ✅ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard` | Get event dashboard | [events/get_event_dashboard.py](../../src/functions/events/get_event_dashboard.py) | [Events](#events) | [Example](#get-event-dashboard) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/dashboard/progress` | Get event dashboard progress | [events/get_event_dashboard_progress.py](../../src/functions/events/get_event_dashboard_progress.py) | [Events](#events) | [Example](#get-event-dashboard-progress) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events/{eventId}/occurrences/{occurrenceId}/reconciliation` | Get event reconciliation payload | [events/get_reconciliation.py](../../src/functions/events/get_reconciliation.py) | [Events](#events) | [Example](#get-event-reconciliation) | ✅ | ❌ |
+| Events | GET | `/v1/tours/{tourId}/events/bootstrap` | Get caller-aware event bootstrap payload | [events/get_bootstrap.py](../../src/functions/events/get_bootstrap.py) | [Events](#events) | [Example](#get-event-bootstrap) | ✅ | ✅ |
+| Events | GET | `/v1/tours/{tourId}/riders/{riderId}/events/progress` | Get rider event progress | [events/get_rider_progress.py](../../src/functions/events/get_rider_progress.py) | [Events](#events) | [Example](#get-rider-event-progress) | ✅ | ✅ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants` | List tour applicants | [applicants/list_applicants.py](../../src/functions/applicants/list_applicants.py) | [Tour Registration](#tour-registration) | [Example](#list-tour-applicants) | ✅ | ❌ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants/{preRegistrationId}` | Get tour applicant | [applicants/get_applicant.py](../../src/functions/applicants/get_applicant.py) | [Tour Registration](#tour-registration) | [Example](#get-tour-applicant) | ✅ | ❌ |
+| Applicants | GET | `/v1/tours/{tourId}/applicants/me` | Get the signed-in rider's application | [applicants/get_my_application.py](../../src/functions/applicants/get_my_application.py) | [Tour Registration](#tour-registration) | [Example](#get-my-application) | ❌ | ✅ |
+| Hotels | GET | `/v1/tours/{tourId}/hotels` | List hotels | [hotels/list_hotels.py](../../src/functions/hotels/list_hotels.py) | [Hotels](#hotels) | [Example](#list-hotels) | ✅ | ❌ |
+| Hotels | POST | `/v1/tours/{tourId}/hotels` | Create hotel | [hotels/create_hotel.py](../../src/functions/hotels/create_hotel.py) | [Hotels](#hotels) | [Example](#create-hotel) | ✅ | ❌ |
+| Hotels | PUT | `/v1/tours/{tourId}/hotels/{hotelId}` | Update hotel | [hotels/update_hotel.py](../../src/functions/hotels/update_hotel.py) | [Hotels](#hotels) | [Example](#update-hotel) | ✅ | ❌ |
+| Hotels | GET | `/v1/tours/{tourId}/hotelstays` | List hotel stays by date | [hotels/get_hotel_stays_by_date.py](../../src/functions/hotels/get_hotel_stays_by_date.py) | [Hotels](#hotels) | [Example](#list-hotel-stays-by-date) | ✅ | ❌ |
+| Hotels | GET | `/v1/tours/{tourId}/riders/{riderId}/hotelstays` | List hotel stays for a rider | [hotels/get_hotel_stays_by_rider.py](../../src/functions/hotels/get_hotel_stays_by_rider.py) | [Hotels](#hotels) | [Example](#list-hotel-stays-for-rider) | ✅ | ✅ |
+| Hotels | GET | `/v1/tours/{tourId}/hotels/{hotelId}/hotelstays` | List hotel stays for a hotel (optionally by date) | [hotels/get_hotel_stays_by_hotel.py](../../src/functions/hotels/get_hotel_stays_by_hotel.py) | [Hotels](#hotels) | [Example](#list-hotel-stays-for-hotel) | ✅ | ❌ |
+| Hotels | PUT | `/v1/tours/{tourId}/hotelstays/{stayDate}/{riderId}` | Upsert a single-night room allocation | [hotels/update_hotel_stay.py](../../src/functions/hotels/update_hotel_stay.py) | [Hotels](#hotels) | [Example](#upsert-hotel-stay) | ✅ | ❌ |
+| Hotels | POST | `/v1/tours/{tourId}/hotelstays/uploads/presign` | Generate upload URL for hotel allocations CSV | [hotels/presign_upload.py](../../src/functions/hotels/presign_upload.py) | [Hotels](#hotels) | [Example](#presign-hotel-allocation-upload) | ✅ | ❌ |
+| Hotels | GET | `/v1/tours/{tourId}/hotelstays/uploads/{uploadId}` | Get hotel allocation upload status | [hotels/get_upload_status.py](../../src/functions/hotels/get_upload_status.py) | [Hotels](#hotels) | [Example](#get-hotel-allocation-upload-status) | ✅ | ❌ |
+| Users | GET | `/v1/users/me` | Get current user claims | [users/get_current_user.py](../../src/functions/users/get_current_user.py) | [Users](#users) | [Example](#get-current-user) | ✅ | ✅ |
+| Users | GET | `/v1/users/cognito` | List Cognito users with only `sub` and `name` | [users/list_cognito_users.py](../../src/functions/users/list_cognito_users.py) | [Users](#users) | [Example](#list-cognito-users) | ✅ | ❌ |
+| Users | GET | `/v1/tours/{tourId}/users` | List tour users | [users/list_tour_users.py](../../src/functions/users/list_tour_users.py) | [Users](#users) | [Example](#list-tour-users) | ✅ | ❌ |
+| Users | GET | `/v1/tours/{tourId}/users/me` | Get current user's Tour specific details | [users/get_current_tour_user.py](../../src/functions/users/get_current_tour_user.py) | [Users](#users) | [Example](#get-current-tour-user) | ✅ | ❌ |
+| Users | POST | `/v1/tours/{tourId}/users` | Create a tour-scoped user assignment | [users/create_tour_user.py](../../src/functions/users/create_tour_user.py) | [Users](#users) | [Example](#create-tour-user) | ✅ | ❌ |
+| Users | PUT | `/v1/tours/{tourId}/users/{userId}` | Update a tour-scoped user assignment | [users/update_tour_user.py](../../src/functions/users/update_tour_user.py) | [Users](#users) | [Example](#update-tour-user) | ✅ | ❌ |
+| Admin UserMgmt | GET | `/v1/admin/usermgmt/roles` | List assignable Cognito groups | [users/list_role_groups.py](../../src/functions/users/list_role_groups.py) | [Admin User Management](#admin-user-management) | [Example](#list-role-groups) | ✅ | ❌ |
+| Admin UserMgmt | GET | `/v1/admin/usermgmt/users` | List Cognito users with roles | [users/list_managed_users.py](../../src/functions/users/list_managed_users.py) | [Admin User Management](#admin-user-management) | [Example](#list-managed-users) | ✅ | ❌ |
+| Admin UserMgmt | POST | `/v1/admin/usermgmt/users` | Create Cognito user and assign roles | [users/create_managed_user.py](../../src/functions/users/create_managed_user.py) | [Admin User Management](#admin-user-management) | [Example](#create-managed-user) | ✅ | ❌ |
+| Admin UserMgmt | POST | `/v1/admin/usermgmt/users/{cognitoUserId}/enable` | Enable Cognito user | [users/enable_managed_user.py](../../src/functions/users/enable_managed_user.py) | [Admin User Management](#admin-user-management) | [Example](#enable-managed-user) | ✅ | ❌ |
+| Admin UserMgmt | POST | `/v1/admin/usermgmt/users/{cognitoUserId}/disable` | Disable Cognito user | [users/disable_managed_user.py](../../src/functions/users/disable_managed_user.py) | [Admin User Management](#admin-user-management) | [Example](#disable-managed-user) | ✅ | ❌ |
+| Admin UserMgmt | DELETE | `/v1/admin/usermgmt/users/{cognitoUserId}` | Delete Cognito user | [users/delete_managed_user.py](../../src/functions/users/delete_managed_user.py) | [Admin User Management](#admin-user-management) | [Example](#delete-managed-user) | ✅ | ❌ |
+| Admin UserMgmt | PUT | `/v1/admin/usermgmt/users/{cognitoUserId}` | Update Cognito profile and roles | [users/update_managed_user.py](../../src/functions/users/update_managed_user.py) | [Admin User Management](#admin-user-management) | [Example](#update-managed-user) | ✅ | ❌ |
+| Admin Profile Config | GET | `/v1/admin/config/{configType}` | List rider profile and ID sequence configuration entries | [config/get_admin_config.py](../../src/functions/config/get_admin_config.py) | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
+| Admin Riders | GET | `/v1/admin/riders/profiles` | Search rider profiles for personal-code administration | [riders/search_rider_profiles.py](../../src/functions/riders/search_rider_profiles.py) | [Tour Registration](#tour-registration) | [Example](#search-rider-profiles) | ✅ | ❌ |
+| Admin Riders | PUT | `/v1/admin/riders/profile/{profileId}/personal-code` | Set or clear a profile's personal code | [riders/update_personal_code.py](../../src/functions/riders/update_personal_code.py) | [Tour Registration](#tour-registration) | [Example](#update-personal-code) | ✅ | ❌ |
+| Admin Profile Config | PUT | `/v1/admin/config/{configType}/{configId}` | Create or update a rider profile configuration entry | [config/put_admin_config.py](../../src/functions/config/put_admin_config.py) | [Admin profile-config APIs](#admin-profile-config-apis-tourdataapi-administrator) | — | ✅ | ❌ |
+| Notifications | POST | `/v1/notifications/devices` | Register/refresh current user device token | [notifications/register_device.py](../../src/functions/notifications/register_device.py) | [Notifications](#notifications) | [Example](#register-device) | ✅ | ✅ |
+| Notifications | DELETE | `/v1/notifications/devices/{token}` | Delete current user device token | [notifications/delete_device.py](../../src/functions/notifications/delete_device.py) | [Notifications](#notifications) | [Example](#delete-device) | ✅ | ✅ |
+| Notifications | GET | `/v1/notifications` | List inbox notifications | [notifications/get_notifications.py](../../src/functions/notifications/get_notifications.py) | [Notifications](#notifications) | [Example](#list-notifications) | ✅ | ✅ |
+| Notifications | GET | `/v1/notifications/unread-count` | Get unread count | [notifications/get_unread_count.py](../../src/functions/notifications/get_unread_count.py) | [Notifications](#notifications) | [Example](#get-unread-count) | ✅ | ✅ |
+| Notifications | PUT | `/v1/notifications/read` | Mark inbox as read up to timestamp | [notifications/mark_read.py](../../src/functions/notifications/mark_read.py) | [Notifications](#notifications) | [Example](#mark-notifications-read) | ✅ | ✅ |
+| Notifications | POST | `/v1/notifications` | Trigger manual announcement via rule | [notifications/send_notification.py](../../src/functions/notifications/send_notification.py) | [Notifications](#notifications) | [Example](#create-notification-manual-announce) | ✅ | ❌ |
+| Notifications | POST | `/v1/notifications/reminders` | Trigger a ride, event or applicant-activity reminder | [notifications/send_reminder.py](../../src/functions/notifications/send_reminder.py) | [Notifications](#notifications) | [Example](#send-check-in-reminder) | ✅ | ❌ |
+| Notifications | GET | `/v1/admin/notification-rules` | List notification rules | [notifications/list_rules.py](../../src/functions/notifications/list_rules.py) | [Notifications](#notifications) | [Example](#list-notification-rules) | ✅ | ❌ |
+| Notifications | GET | `/v1/admin/notification-rules/{ruleId}` | Get notification rule | [notifications/get_rule.py](../../src/functions/notifications/get_rule.py) | [Notifications](#notifications) | [Example](#get-notification-rule) | ✅ | ❌ |
+| Notifications | POST | `/v1/admin/notification-rules` | Create notification rule | [notifications/create_rule.py](../../src/functions/notifications/create_rule.py) | [Notifications](#notifications) | [Example](#create-notification-rule) | ✅ | ❌ |
+| Notifications | PUT | `/v1/admin/notification-rules/{ruleId}` | Update notification rule | [notifications/update_rule.py](../../src/functions/notifications/update_rule.py) | [Notifications](#notifications) | [Example](#update-notification-rule) | ✅ | ❌ |
+| Notifications | DELETE | `/v1/admin/notification-rules/{ruleId}` | Delete notification rule | [notifications/delete_rule.py](../../src/functions/notifications/delete_rule.py) | [Notifications](#notifications) | [Example](#delete-notification-rule) | ✅ | ❌ |
+| Notifications (legacy) | GET | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification list; unsupported by the current table schema | [notifications/list_notifications.py](../../src/functions/notifications/list_notifications.py) | [Notifications](#notifications) | — | ✅ | ✅ |
+| Notifications (legacy) | POST | `/v1/tours/{tourId}/notifications` | Legacy per-tour notification creation; unsupported by the current table schema | [notifications/create_notification.py](../../src/functions/notifications/create_notification.py) | [Notifications](#notifications) | — | ✅ | ✅ |
+| Notifications (legacy) | PUT | `/v1/tours/{tourId}/notifications/{notificationId}` | Legacy per-tour read-state update; unsupported by the current table schema | [notifications/update_notification.py](../../src/functions/notifications/update_notification.py) | [Notifications](#notifications) | — | ✅ | ❌ |
+| Payments | GET | `/v1/payments/config` | Get the payment switch, mode and merchant display name | [payments/get_payment_config.py](../../src/functions/payments/get_payment_config.py) | [Payments](#payments) | [Example](#get-payment-config) | ✅ | ✅ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders` | Start paying for an activity | [payments/create_payment_order.py](../../src/functions/payments/create_payment_order.py) | [Payments](#payments) | [Example](#create-activity-payment-order) | ❌ | ✅ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/attempts` | Pay a request, or retry a payment | [payments/create_payment_attempt.py](../../src/functions/payments/create_payment_attempt.py) | [Payments](#payments) | [Example](#create-payment-attempt) | ❌ | ✅ |
+| Payments | GET | `/v1/tours/{tourId}/payments/orders/{orderId}` | Get one order (rider: own; management: with timeline) | [payments/get_my_payment_order.py](../../src/functions/payments/get_my_payment_order.py), [payments/get_payment_order.py](../../src/functions/payments/get_payment_order.py) | [Payments](#payments) | [Example](#get-payment-order) | ✅ | ✅ |
+| Payments | GET | `/v1/tours/{tourId}/payments/me` | List the rider's orders for a tour | [payments/list_my_tour_payments.py](../../src/functions/payments/list_my_tour_payments.py) | [Payments](#payments) | [Example](#list-my-tour-payments) | ❌ | ✅ |
+| Payments | GET | `/v1/payments/me` | List the rider's orders across tours | [payments/list_my_payments.py](../../src/functions/payments/list_my_payments.py) | [Payments](#payments) | [Example](#list-my-payments) | ❌ | ✅ |
+| Payments | POST | `/v1/payments/mock/simulate` | Drive a mock gateway outcome (dev and test) | [payments/mock_simulate.py](../../src/functions/payments/mock_simulate.py) | [Payments](#payments) | [Example](#simulate-mock-payment) | ✅ | ✅ |
+| Payments | GET | `/v1/payments/settings` | Get payment settings | [payments/get_payment_settings.py](../../src/functions/payments/get_payment_settings.py) | [Payments](#payments) | [Example](#get-payment-settings) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/settings` | Update payment settings (switch, mode, tuning) | [payments/put_payment_settings.py](../../src/functions/payments/put_payment_settings.py) | [Payments](#payments) | [Example](#update-payment-settings) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/merchant` | Get the merchant account and credential status | [payments/get_payment_merchant.py](../../src/functions/payments/get_payment_merchant.py) | [Payments](#payments) | [Example](#get-payment-merchant) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/merchant` | Update the merchant account | [payments/put_payment_merchant.py](../../src/functions/payments/put_payment_merchant.py) | [Payments](#payments) | [Example](#update-payment-merchant) | ✅ | ❌ |
+| Payments | PUT | `/v1/tours/{tourId}/payments/enabled` | Enable or disable payments for a tour | [payments/set_tour_payments_enabled.py](../../src/functions/payments/set_tour_payments_enabled.py) | [Payments](#payments) | [Example](#set-tour-payments-enabled) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/summary` | Get payment totals for a tour | [payments/get_payment_summary.py](../../src/functions/payments/get_payment_summary.py) | [Payments](#payments) | [Example](#get-payment-summary) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/orders` | List and search a tour's orders | [payments/list_payment_orders.py](../../src/functions/payments/list_payment_orders.py) | [Payments](#payments) | [Example](#list-payment-orders) | ✅ | ❌ |
+| Payments | GET | `/v1/tours/{tourId}/payments/export` | Export a tour's orders as CSV | [payments/export_payment_orders.py](../../src/functions/payments/export_payment_orders.py) | [Payments](#payments) | [Example](#export-payment-orders) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/offline-payments` | Record a cash or bank-transfer payment | [payments/record_offline_payment.py](../../src/functions/payments/record_offline_payment.py) | [Payments](#payments) | [Example](#record-offline-payment) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/requests` | Request a payment from participants | [payments/create_payment_requests.py](../../src/functions/payments/create_payment_requests.py) | [Payments](#payments) | [Example](#create-payment-requests) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/requests/{orderId}/cancel` | Cancel an unpaid request | [payments/cancel_payment_request.py](../../src/functions/payments/cancel_payment_request.py) | [Payments](#payments) | [Example](#cancel-payment-request) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/reminders` | Send a payment due reminder | [payments/send_payment_reminder.py](../../src/functions/payments/send_payment_reminder.py) | [Payments](#payments) | [Example](#send-payment-reminder) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds` | Refund all or part of a payment | [payments/create_payment_refund.py](../../src/functions/payments/create_payment_refund.py) | [Payments](#payments) | [Example](#create-refund) | ✅ | ❌ |
+| Payments | POST | `/v1/tours/{tourId}/payments/orders/{orderId}/refunds/{refundId}/retry` | Retry a failed gateway refund | [payments/retry_payment_refund.py](../../src/functions/payments/retry_payment_refund.py) | [Payments](#payments) | [Example](#retry-refund) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/exceptions` | List cases that need an organizer | [payments/list_payment_exceptions.py](../../src/functions/payments/list_payment_exceptions.py) | [Payments](#payments) | [Example](#list-payment-exceptions) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/exceptions/{exceptionId}/resolve` | Resolve an exception with a note | [payments/resolve_payment_exception.py](../../src/functions/payments/resolve_payment_exception.py) | [Payments](#payments) | [Example](#resolve-payment-exception) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/settlements` | List gateway settlements | [payments/list_settlements.py](../../src/functions/payments/list_settlements.py) | [Payments](#payments) | [Example](#list-settlements) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/settlements/{settlementId}` | Get a settlement with its lines | [payments/get_settlement.py](../../src/functions/payments/get_settlement.py) | [Payments](#payments) | [Example](#get-settlement) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-formats` | List bank CSV formats | [payments/list_bank_formats.py](../../src/functions/payments/list_bank_formats.py) | [Payments](#payments) | [Example](#list-bank-formats) | ✅ | ❌ |
+| Payments | PUT | `/v1/payments/bank-formats/{formatId}` | Create or update a bank CSV format | [payments/put_bank_format.py](../../src/functions/payments/put_bank_format.py) | [Payments](#payments) | [Example](#update-bank-format) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-uploads` | Get an upload URL for a bank statement | [payments/presign_bank_upload.py](../../src/functions/payments/presign_bank_upload.py) | [Payments](#payments) | [Example](#create-bank-upload) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-uploads` | List bank statement uploads | [payments/list_bank_uploads.py](../../src/functions/payments/list_bank_uploads.py) | [Payments](#payments) | [Example](#list-bank-uploads) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-uploads/{uploadId}` | Get upload status and row errors | [payments/get_bank_upload.py](../../src/functions/payments/get_bank_upload.py) | [Payments](#payments) | [Example](#get-bank-upload) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/bank-lines` | List bank statement lines | [payments/list_bank_lines.py](../../src/functions/payments/list_bank_lines.py) | [Payments](#payments) | [Example](#list-bank-lines) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/match` | Match a line manually or confirm a suggestion | [payments/match_bank_line.py](../../src/functions/payments/match_bank_line.py) | [Payments](#payments) | [Example](#match-bank-line) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/unmatch` | Undo a match | [payments/unmatch_bank_line.py](../../src/functions/payments/unmatch_bank_line.py) | [Payments](#payments) | [Example](#unmatch-bank-line) | ✅ | ❌ |
+| Payments | POST | `/v1/payments/bank-lines/{lineId}/ignore` | Ignore a line with a reason | [payments/ignore_bank_line.py](../../src/functions/payments/ignore_bank_line.py) | [Payments](#payments) | [Example](#ignore-bank-line) | ✅ | ❌ |
+| Payments | GET | `/v1/payments/reconciliation/report` | Get the reconciliation report | [payments/get_reconciliation_report.py](../../src/functions/payments/get_reconciliation_report.py) | [Payments](#payments) | [Example](#get-reconciliation-report) | ✅ | ❌ |
+| Payments callback | POST | `/v1/payments/callbacks/{provider}` | Gateway provider webhook (public, signature-verified) | [payments/payment_callback.py](../../src/functions/payments/payment_callback.py) | [Payments](#payments) | [Example](#payment-gateway-callback) | ❌ | ❌ |
 
 ### Request Contract Tables
 
