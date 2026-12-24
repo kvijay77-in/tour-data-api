@@ -222,9 +222,14 @@ def validate_activity_id(activity_id: str) -> None:
 
 
 def validate_occurrence_id(occurrence_id: str) -> None:
-    """Validate occurrence identifier format."""
+    """Validate occurrence identifier format.
+
+    ``EVT-X#SINGLE#seq`` for occurrences of SINGLE events (their dates can move),
+    ``EVT-X#YYYY-MM-DD#seq`` otherwise.
+    """
     if not re.match(
-        r"^EVT-[A-Z0-9]{2,20}#\d{4}-\d{2}-\d{2}#[1-9]\d*$", occurrence_id or ""
+        r"^EVT-[A-Z0-9]{2,20}#(\d{4}-\d{2}-\d{2}|SINGLE)#[1-9]\d*$",
+        occurrence_id or "",
     ):
         raise ValidationError(
             f"Invalid occurrenceId format: {occurrence_id}",

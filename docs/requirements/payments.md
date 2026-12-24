@@ -1,5 +1,5 @@
 # Payments requirements
-_Last updated: 2026-12-13_
+_Last updated: 2026-12-24_
 
 This document is the source of truth for backend requirements for the Payment feature: online UPI payments by riders, offline payments recorded by staff, standalone payment requests, refunds and reconciliation. The approved end-to-end design is the [payments solution design](../misc/payments-solution-design.md) (HLD); the backend contracts will live in the payments design and the [API reference](../design/api-reference.md) once they are written.
 
@@ -31,7 +31,9 @@ This document is the source of truth for backend requirements for the Payment fe
 - A payment-enabled activity is self-service. An explicit `false` on the event, occurrence or occurrence override still pauses it (gate model).
 - One payment is allowed per participant per activity per occurrence.
 - Before an order is created, all existing self-record rules must pass: occurrence `ACTIVE`, activity window open, event registration, eligibility, prerequisites, sequence and duplicates.
-- A successful payment writes the activity's completion record (method `PAYMENT`). The existing sequence and prerequisite rules then enable the next activities; there is no new auto-advance logic.
+- Creating an order for an activity, online or offline, writes a pending activity record with it, so every payment is traceable to the participant's activity before money moves. A pending record does not count as done. Standalone requests are not tied to events and have no activity record.
+- Pending records are shown on event dashboards and rider progress only to users with `PAYMENT_VIEW`.
+- A successful payment turns the pending record into the activity's completion record (method `PAYMENT`). The existing sequence and prerequisite rules then enable the next activities; there is no new auto-advance logic.
 - On applicant events, a success may also change the applicant's status (for example `CONFIRMED` → `TOUR_FEE_PAID`). The status transition table is still enforced, and a payment can never set `REGISTERED` (that needs a Rider ID) or `WITHDRAWN`. When the status can no longer change, the payment and the activity record are kept, the status is left as it is, and an exception is raised for the organizers.
 - The activity record, the order update and any status change must be written in one transaction.
 - A success that arrives after the activity window closed is accepted and flagged as a late completion.

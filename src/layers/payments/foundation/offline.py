@@ -126,7 +126,13 @@ def _activity_order(tour_id: str, request: Record, actor: str) -> Record:
         return order
     participant = context.applicant or context.rider
     return orders.ensure_activity_order(
-        tour_id, participant["profileId"], request, context, actor, check
+        tour_id,
+        participant["profileId"],
+        request,
+        context,
+        actor,
+        check,
+        method="MANUAL",
     )
 
 

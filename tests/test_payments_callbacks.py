@@ -274,6 +274,9 @@ def test_the_mock_outcomes_arrive_through_the_endpoint(
     assert _attempt(gateway, order_id)["attemptStatus"] == attempt_status
     records = gateway.Table(f"test-stack-EventActivityLogs-{TOUR}").scan()["Items"]
     # A reversal leaves the activity record.
-    assert len(records) == (0 if order_status == "OPEN" else 1)
+    (record,) = records
+    assert record["outcome"] == (
+        "PAYMENT_PENDING" if order_status == "OPEN" else "COMPLETED"
+    )
     if order_status == "OPEN":
         assert retry(order_id)[0] == 201

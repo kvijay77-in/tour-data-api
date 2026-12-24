@@ -101,6 +101,11 @@ def _records(world):
     return world.Table(f"test-stack-EventActivityLogs-{TOUR}").scan()["Items"]
 
 
+def _completed(world):
+    """Records that count as done, without pending payment entries."""
+    return [r for r in _records(world) if r.get("outcome") != "PAYMENT_PENDING"]
+
+
 def _cases(world):
     found = world.Table("o-reconciliation").scan()["Items"]
     return sorted(item["type"] for item in found if item["pk"].startswith("EXCEPTION#"))
@@ -199,7 +204,7 @@ def test_an_activity_that_is_gone_still_takes_the_money(bridge):
     assert _apply(bridge, order_id) == Outcome.APPLIED
 
     assert _order(bridge, order_id)["status"] == "PAID"
-    assert not _records(bridge)
+    assert not _completed(bridge)
     assert _cases(bridge) == ["STATUS_NOT_APPLIED"]
 
 
@@ -265,8 +270,27 @@ def test_an_existing_record_makes_the_payment_a_duplicate(bridge):
 
     order = _order(bridge, order_id)
     assert (order["status"], order["flags"]) == ("PAID", ["DUPLICATE"])
-    assert len(_records(bridge)) == 1
+    # The pending entry is closed; only the earlier record counts.
+    (closed,) = [r for r in _records(bridge) if r.get("cancelledAt")]
+    assert closed["paymentOrderId"] == order_id
+    assert len(_records(bridge)) == 2
     assert _cases(bridge) == ["DUPLICATE_PAYMENT"]
+
+
+def test_the_order_writes_a_pending_entry_that_the_success_completes(bridge):
+    order_id = _new_order()
+    (pending,) = _records(bridge)
+    assert (pending["outcome"], pending["paymentOrderId"], pending["method"]) == (
+        "PAYMENT_PENDING",
+        order_id,
+        "PAYMENT",
+    )
+
+    assert _apply(bridge, order_id) == Outcome.APPLIED
+
+    (record,) = _records(bridge)
+    assert record["recordId"] == pending["recordId"]
+    assert record["outcome"] == "COMPLETED"
 
 
 @pytest.mark.parametrize("closed", ["EXPIRED", "CANCELLED"])
@@ -279,7 +303,7 @@ def test_money_for_a_closed_request_is_an_overpayment(bridge, closed):
     order = _order(bridge, order_id)
     assert (order["status"], order["paidPaise"]) == (closed, 150000)
     assert order["flags"] == ["OVERPAID"] and "paidAt" not in order
-    assert not _records(bridge)
+    assert not _completed(bridge)
     assert _cases(bridge) == ["OVERPAYMENT"]
 
 
@@ -290,7 +314,7 @@ def test_a_paid_request_records_no_activity(bridge):
     assert _apply(bridge, order_id) == Outcome.APPLIED
 
     assert _order(bridge, order_id)["status"] == "PAID"
-    assert not _records(bridge) and not _cases(bridge)
+    assert not _completed(bridge) and not _cases(bridge)
 
 
 def test_applying_twice_changes_nothing(bridge):
@@ -312,7 +336,7 @@ def test_a_wrong_amount_or_reference_is_refused(bridge, changes):
 
     assert _apply(bridge, order_id, **changes) == Outcome.REFUSED
     assert _items(bridge, order_id) == before
-    assert not _records(bridge)
+    assert not _completed(bridge)
 
 
 def test_pending_changes_nothing(bridge):
@@ -331,7 +355,7 @@ def test_an_unsuccessful_attempt_reopens_the_order(bridge, status):
     attempt = _attempts(bridge, order_id)[0]
     assert (attempt["attemptStatus"], attempt["failureCode"]) == (status, "DECLINED")
     assert _order(bridge, order_id)["status"] == "OPEN"
-    assert not _watches(bridge) and not _records(bridge)
+    assert not _watches(bridge) and not _completed(bridge)
 
 
 def test_an_expired_request_closes_with_its_failed_attempt(bridge):
@@ -395,7 +419,7 @@ def test_a_failed_condition_writes_nothing(bridge, monkeypatch):
 
     assert error.value.code == "PAYMENT_STATE_CHANGED"
     assert _order(bridge, order_id)["status"] == "IN_PROGRESS"
-    assert not _records(bridge)
+    assert not _completed(bridge)
 
 
 def test_the_rider_is_told_of_the_result(bridge, monkeypatch):

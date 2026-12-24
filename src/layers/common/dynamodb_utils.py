@@ -293,6 +293,7 @@ def query_tour_items(
     filter_expression: Optional[str] = None,
     expression_names: Optional[Dict[str, str]] = None,
     limit: Optional[int] = None,
+    consistent_read: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Query items from a tour-specific DynamoDB table
@@ -306,7 +307,38 @@ def query_tour_items(
         filter_expression,
         expression_names,
         limit,
+        consistent_read,
     )
+
+
+def tour_query_has_match(
+    table_type: str,
+    tour_id: str,
+    key_condition_expression: str,
+    expression_values: Dict[str, Any],
+    filter_expression: Optional[str] = None,
+) -> bool:
+    """
+    Whether any item of a tour table query passes the filter.
+
+    DynamoDB applies ``Limit`` before the filter, so no limit is set: pages are
+    read until the first match.
+    """
+    kwargs: Dict[str, Any] = {
+        "KeyConditionExpression": key_condition_expression,
+        "ExpressionAttributeValues": expression_values,
+        "ConsistentRead": True,
+    }
+    if filter_expression:
+        kwargs["FilterExpression"] = filter_expression
+    table = get_tour_table(table_type, tour_id)
+    while True:
+        response = table.query(**kwargs)
+        if response.get("Items"):
+            return True
+        if "LastEvaluatedKey" not in response:
+            return False
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
 
 def _do_query_items(
@@ -317,6 +349,7 @@ def _do_query_items(
     filter_expression: Optional[str] = None,
     expression_names: Optional[Dict[str, str]] = None,
     limit: Optional[int] = None,
+    consistent_read: bool = False,
 ) -> List[Dict[str, Any]]:
     """Internal helper for query operations"""
     try:
@@ -336,6 +369,9 @@ def _do_query_items(
 
         if limit:
             kwargs["Limit"] = limit
+
+        if consistent_read:
+            kwargs["ConsistentRead"] = True
 
         response = table.query(**kwargs)
         items = response.get("Items", [])

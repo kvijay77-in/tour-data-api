@@ -267,7 +267,7 @@ def run(args):
         f"{base}/occurrences",
         {
             "startDate": today.isoformat(),
-            "endDate": (today + timedelta(days=1)).isoformat(),
+            "endDate": (today + timedelta(days=2)).isoformat(),
             "seq": 1,
         },
     )

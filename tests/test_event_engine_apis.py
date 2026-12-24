@@ -246,7 +246,7 @@ def test_create_event_and_occurrence_flow(event_engine_setup):
             body={
                 'eventId': 'EVT-REG',
                 'eventName': 'Day 0 Registration',
-                'eventType': 'SINGLE',
+                'eventType': 'REPEATING',
                 'startDate': '2026-02-01',
                 'endDate': '2026-02-28',
                 'location': 'Venue',
@@ -796,7 +796,7 @@ def test_event_read_endpoints_require_read_permission(event_engine_setup):
             body={
                 'eventId': 'EVT-READ',
                 'eventName': 'Read Protected Event',
-                'eventType': 'SINGLE',
+                'eventType': 'REPEATING',
                 'startDate': '2026-02-01',
                 'endDate': '2026-02-28',
                 'location': 'Venue',
@@ -869,7 +869,7 @@ def test_create_activity_record_allows_opt_out_without_type_code(event_engine_se
             body={
                 'eventId': 'EVT-OPT',
                 'eventName': 'Optional Scan Event',
-                'eventType': 'SINGLE',
+                'eventType': 'REPEATING',
                 'startDate': '2026-02-01',
                 'endDate': '2026-02-28',
                 'location': 'Venue',
@@ -961,7 +961,7 @@ def test_create_activity_record_requires_type_code_for_non_opt_out(event_engine_
             body={
                 'eventId': 'EVT-REQ',
                 'eventName': 'Required Type Event',
-                'eventType': 'SINGLE',
+                'eventType': 'REPEATING',
                 'startDate': '2026-02-01',
                 'endDate': '2026-02-28',
                 'location': 'Venue',
@@ -1298,7 +1298,7 @@ def test_event_dashboard_returns_ride_style_payload(event_engine_setup):
     assert response['statusCode'] == 200
     assert response['headers']['ETag']
     data = json.loads(response['body'])['data']
-    assert set(data) == {'event', 'occurrence', 'riders', 'records', 'cancelled', 'summary'}
+    assert set(data) == {'event', 'occurrence', 'riders', 'records', 'cancelled', 'summary', 'paymentPending'}
     assert data['event']['eventName'] == 'Dash'
     assert len(data['records']) == 2
     assert len(data['cancelled']) == 1
@@ -1338,7 +1338,8 @@ def test_event_dashboard_progress_payload_and_data_version(event_engine_setup):
 
     assert response['statusCode'] == 200
     data = json.loads(response['body'])['data']
-    assert set(data) == {'eventId', 'occurrenceId', 'records', 'cancelled', 'summary', 'dataVersion'}
+    assert set(data) == {
+        'eventId', 'occurrenceId', 'records', 'cancelled', 'summary', 'dataVersion', 'paymentPending'}
     assert data['eventId'] == 'EVT-DASH'
     assert len(data['records']) == 2
     assert len(data['cancelled']) == 1

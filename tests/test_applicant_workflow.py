@@ -178,7 +178,7 @@ def _setup_event(activities=None, start=True):
     from start_occurrence import lambda_handler as start_occurrence
 
     response = create_event(_event(['ADMINISTRATOR'], {'tourId': TOUR}, 'POST', {
-        'eventId': EVENT, 'eventName': 'Join the tour', 'eventType': 'SINGLE',
+        'eventId': EVENT, 'eventName': 'Join the tour', 'eventType': 'REPEATING',
         'location': 'Online', 'participantScope': 'APPLICANT',
         'startDate': '2026-03-01', 'endDate': '2026-04-30',
         'selfServiceAllowed': True, 'sequenceEnforced': False,

@@ -166,6 +166,7 @@ def _complete_activity(order: Record, attempt: Record, source: _Source) -> _Comp
         tour_id, context, order, source.method, source.recorded_by, late
     )
     if built.existing_record:
+        completion.items.extend(built.items)
         completion.flags.append(OrderFlag.DUPLICATE.value)
         raise_case(
             exceptions.DUPLICATE_PAYMENT,

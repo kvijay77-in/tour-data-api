@@ -307,6 +307,7 @@ def payment_completion(
     activity: Dict[str, Any],
     applicant: Optional[Dict[str, Any]],
     record: Dict[str, Any],
+    replaces_pending: bool = False,
 ) -> Tuple[List[Dict[str, Any]], Callable[[], None], bool]:
     """Transaction items of a paid applicant activity.
 
@@ -331,7 +332,7 @@ def payment_completion(
             {key: record[key] for key in ("eventId", "activityId", "recordId")},
             record["timestamp"],
         )
-    items = [applicant_service.record_put_op(tour_id, record)]
+    items = [applicant_service.record_put_op(tour_id, record, replaces_pending)]
     if applies:
         items.append(
             applicant_service.applicant_put_op(

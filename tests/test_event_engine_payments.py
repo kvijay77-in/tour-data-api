@@ -138,7 +138,7 @@ def engine(monkeypatch):
 def _create(activities, event_id=JOIN, **extra):
     from create_event import lambda_handler
     body = {
-        'eventId': event_id, 'eventName': 'Event', 'eventType': 'SINGLE', 'location': 'X',
+        'eventId': event_id, 'eventName': 'Event', 'eventType': 'REPEATING', 'location': 'X',
         'startDate': '2026-03-01', 'endDate': '2026-04-30', 'sequenceEnforced': False,
         'defaultAllowedTypeCodes': [], 'activities': activities,
         'selfServiceAllowed': True, **extra,

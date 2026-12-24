@@ -31,7 +31,13 @@ from dynamodb_utils import (
     scan_tour_items,
     shared_table_name,
 )
-from models import ApplicantStatus, InputFieldType, ParticipantScope, utc_now_iso
+from models import (
+    ApplicantStatus,
+    EventRecordOutcome,
+    InputFieldType,
+    ParticipantScope,
+    utc_now_iso,
+)
 
 STATUS_HISTORY_LIMIT = 50
 
@@ -396,16 +402,26 @@ def tour_rider_put_op(tour_id: str, tour_rider: Dict[str, Any]) -> Dict[str, Any
     }
 
 
-def record_put_op(tour_id: str, record: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        "Put": {
-            "TableName": get_tour_table_name("EventActivityLogs", tour_id),
-            "Item": record,
-            "ConditionExpression": (
-                "attribute_not_exists(occurrenceId) AND attribute_not_exists(recordId)"
-            ),
-        }
+def record_put_op(
+    tour_id: str, record: Dict[str, Any], replaces_pending: bool = False
+) -> Dict[str, Any]:
+    """Put a new activity record, or replace the pending entry of its payment."""
+    params: Dict[str, Any] = {
+        "TableName": get_tour_table_name("EventActivityLogs", tour_id),
+        "Item": record,
+        "ConditionExpression": (
+            "attribute_not_exists(occurrenceId) AND attribute_not_exists(recordId)"
+        ),
     }
+    if replaces_pending:
+        params["ConditionExpression"] = (
+            "#outcome = :pending AND attribute_not_exists(cancelledAt)"
+        )
+        params["ExpressionAttributeNames"] = {"#outcome": "outcome"}
+        params["ExpressionAttributeValues"] = {
+            ":pending": EventRecordOutcome.PAYMENT_PENDING.value
+        }
+    return {"Put": params}
 
 
 def clear_cancelled_inputs(tour_id: str, record: Dict[str, Any]) -> None:

@@ -17,6 +17,7 @@ from tests.test_payments_event_bridge import (
     _bridge,
     _cases,
     _fee_activity,
+    _completed,
     _records,
 )
 from tests.test_payments_orders import (
@@ -237,7 +238,7 @@ def test_no_offline_payment_while_an_online_one_is_pending(bridge):
     assert offline_for(order_id) == (409, "PAYMENT_IN_PROGRESS")
     assert offline(_activity_body()) == (409, "PAYMENT_IN_PROGRESS")
     assert _order_item(bridge, order_id)["status"] == "IN_PROGRESS"
-    assert not _records(bridge)
+    assert not _completed(bridge)
 
 
 def test_an_online_success_found_first_is_not_taken_twice(bridge):

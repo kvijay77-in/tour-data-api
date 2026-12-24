@@ -6,7 +6,7 @@ import event_effects
 import event_schedule
 from dynamodb_utils import get_item, get_tour_item, query_tour_items, scan_tour_items
 from logger import get_logger, log_event
-from models import TourRiderStatus, is_cancelled_checkin_item
+from models import EventRecordOutcome, TourRiderStatus, is_cancelled_checkin_item
 from notification_service import notify
 from rbac import Permission, require_permission
 from response import bad_request_response, error_response, success_response
@@ -73,6 +73,7 @@ def _event_not_started_riders(tour_id, event_id, occurrence_id):
         for row in records
         if row.get("occurrenceId") == occurrence_id
         and not row.get("cancelledAt")
+        and row.get("outcome") != EventRecordOutcome.PAYMENT_PENDING.value
         and row.get("riderId")
     }
     return (
@@ -131,7 +132,9 @@ def _applicant_activity_recipients(
                 key_condition_expression="occurrenceId = :occurrenceId",
                 expression_values={":occurrenceId": occurrence_id},
             )
-            if row.get("activityId") == activity_id and not row.get("cancelledAt")
+            if row.get("activityId") == activity_id
+            and not row.get("cancelledAt")
+            and row.get("outcome") != EventRecordOutcome.PAYMENT_PENDING.value
         }
         applicants = [
             item for item in applicants if item.get("preRegistrationId") not in recorded

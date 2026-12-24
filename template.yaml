@@ -2369,8 +2369,14 @@ Resources:
               Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
             - Effect: Allow
-              Action: [dynamodb:Query]
+              Action: [dynamodb:Query, dynamodb:PutItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
+            # Start date lock: any registration or activity entry blocks the change.
+            - Effect: Allow
+              Action: [dynamodb:Query]
+              Resource:
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventActivityLogs-*'
+                - !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventRegistration-*'
       Events:
         HttpApi:
           Type: HttpApi
@@ -2452,7 +2458,7 @@ Resources:
               Action: [dynamodb:GetItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-Event-*'
             - Effect: Allow
-              Action: [dynamodb:PutItem]
+              Action: [dynamodb:Query, dynamodb:PutItem]
               Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-EventOccurrence-*'
       Events:
         HttpApi:

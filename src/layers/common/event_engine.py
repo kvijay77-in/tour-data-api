@@ -23,10 +23,14 @@ from dynamodb_utils import (
     get_table,
     get_tour_item,
     get_tour_table,
+    get_tour_table_name,
     put_tour_item,
     query_items,
     query_tour_items,
     scan_tour_items,
+    tour_query_has_match,
+    transact_write,
+    transaction_cancel_reasons,
 )
 from models import (
     ActivityDefinition,
@@ -81,6 +85,7 @@ from validation import (
 from logger import get_logger
 from notification_service import notify
 from self_service_policy import activity_self_service_allowed, is_staff_only_effect
+from rbac import Permission, get_user_permissions
 from rider_identity import (
     is_rider_caller,
     require_own_participant_data,
@@ -97,6 +102,13 @@ import event_schedule
 logger = get_logger(__name__)
 s3_client = boto3.client("s3")
 cognito_client = boto3.client("cognito-idp")
+
+# Occurrences of SINGLE events carry no date in their key, because their dates move
+# with the event dates: ``dateSeq = SINGLE#<seq>``.
+SINGLE_KEY_PART = EventType.SINGLE.value
+CLOSED_OCCURRENCE_STATUSES = frozenset(
+    {EventOccurrenceStatus.COMPLETED.value, EventOccurrenceStatus.CANCELLED.value}
+)
 
 
 def parse_body(
@@ -373,13 +385,37 @@ def _scan_records_for_occurrence(
     )
 
 
-def _non_cancelled_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [record for record in records if not record.get("cancelledAt")]
+def _is_payment_pending(record: Dict[str, Any]) -> bool:
+    return record.get("outcome") == EventRecordOutcome.PAYMENT_PENDING.value
+
+
+def _counted_records(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Records that count as done: not cancelled and not a pending payment."""
+    return [
+        record
+        for record in records
+        if not record.get("cancelledAt") and not _is_payment_pending(record)
+    ]
+
+
+def _pending_payment_records(
+    records: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Entries of payments that have not succeeded."""
+    return [
+        record
+        for record in records
+        if not record.get("cancelledAt") and _is_payment_pending(record)
+    ]
+
+
+def _can_view_payments(event: Dict[str, Any]) -> bool:
+    return Permission.PAYMENT_VIEW in get_user_permissions(event)
 
 
 def occurrence_records(tour_id: str, occurrence_id: str) -> List[Dict[str, Any]]:
-    """Non-cancelled activity records of an occurrence."""
-    return _non_cancelled_records(_scan_records_for_occurrence(tour_id, occurrence_id))
+    """Activity records of an occurrence that count as done."""
+    return _counted_records(_scan_records_for_occurrence(tour_id, occurrence_id))
 
 
 def _effective_allowed_type_codes(
@@ -532,7 +568,9 @@ def _check_event_scan_access(
     return None
 
 
-def _event_occurrences(tour_id: str, event_id: str) -> List[Dict[str, Any]]:
+def _event_occurrences(
+    tour_id: str, event_id: str, consistent_read: bool = False
+) -> List[Dict[str, Any]]:
     return [
         _present_occurrence(item)
         for item in query_tour_items(
@@ -540,8 +578,167 @@ def _event_occurrences(tour_id: str, event_id: str) -> List[Dict[str, Any]]:
             tour_id,
             key_condition_expression="eventId = :eventId",
             expression_values={":eventId": event_id},
+            consistent_read=consistent_read,
         )
     ]
+
+
+def _is_single(event_definition: Dict[str, Any]) -> bool:
+    return event_definition.get("eventType") == EventType.SINGLE.value
+
+
+def _differs_from_event_dates(
+    start: str, end: str, event_definition: Dict[str, Any]
+) -> bool:
+    event_start = event_definition.get("startDate")
+    event_end = event_definition.get("endDate")
+    return bool(
+        (event_start and start != event_start) or (event_end and end != event_end)
+    )
+
+
+def _has_live_occurrence(tour_id: str, event_id: str) -> bool:
+    """Whether the event has an occurrence that is not cancelled."""
+    return any(
+        occurrence.get("status") != EventOccurrenceStatus.CANCELLED.value
+        for occurrence in _event_occurrences(tour_id, event_id, consistent_read=True)
+    )
+
+
+def _single_occurrence_exists_error() -> Dict[str, Any]:
+    return error_response(
+        "SINGLE_OCCURRENCE_EXISTS",
+        "This event already has its occurrence. A single event can have only one.",
+        status_code=409,
+    )
+
+
+def _single_conversion_error(
+    occurrences: List[Dict[str, Any]], event_definition: Dict[str, Any]
+) -> Optional[Dict[str, Any]]:
+    """Why a REPEATING event with these occurrences cannot become SINGLE."""
+    live = [
+        occurrence
+        for occurrence in occurrences
+        if occurrence.get("status") != EventOccurrenceStatus.CANCELLED.value
+    ]
+    message = None
+    if len(live) > 1:
+        message = (
+            "This event has more than one occurrence, so it cannot be changed "
+            "to a single event."
+        )
+    elif live and not live[0]["dateSeq"].startswith(f"{SINGLE_KEY_PART}#"):
+        # A dated key would go stale when the event dates move.
+        if live[0].get("status") not in CLOSED_OCCURRENCE_STATUSES:
+            message = (
+                "This event has an occurrence created while it was repeating. "
+                "Cancel that occurrence, change the event type, then create the "
+                "occurrence again."
+            )
+        elif _differs_from_event_dates(
+            live[0]["startDate"], live[0]["endDate"], event_definition
+        ):
+            message = (
+                "This event has a completed occurrence with different dates, so "
+                "it cannot be changed to a single event."
+            )
+    if not message:
+        return None
+    return error_response("EVENT_TYPE_LOCKED", message, status_code=409)
+
+
+def _move_occurrence(
+    occurrence: Dict[str, Any], start: str, end: str
+) -> Dict[str, Any]:
+    """The occurrence on new dates, keeping its key.
+
+    Activity override window dates that no longer fit are removed, so the activity
+    follows the occurrence again.
+    """
+    overrides = []
+    for override in occurrence.get("activityOverrides") or []:
+        kept = {
+            key: value
+            for key, value in override.items()
+            if not (
+                key in ("opensOn", "closesOn") and value and not start <= value <= end
+            )
+        }
+        if any(kept.get(field) is not None for field in OVERRIDE_FIELDS):
+            overrides.append(kept)
+    return {
+        **occurrence,
+        "startDate": start,
+        "date": start,
+        "endDate": end,
+        "activityOverrides": overrides,
+    }
+
+
+def _occurrences_to_move(
+    occurrences: List[Dict[str, Any]], event_definition: Dict[str, Any]
+) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``(before, after)`` of open occurrences whose dates differ from the event's."""
+    moves = []
+    for occurrence in occurrences:
+        if occurrence.get("status") in CLOSED_OCCURRENCE_STATUSES:
+            continue
+        start = event_definition.get("startDate") or occurrence["startDate"]
+        end = event_definition.get("endDate") or occurrence["endDate"]
+        if (start, end) != (occurrence["startDate"], occurrence["endDate"]):
+            moves.append((occurrence, _move_occurrence(occurrence, start, end)))
+    return moves
+
+
+def _has_participant_activity(
+    tour_id: str,
+    event_definition: Dict[str, Any],
+    occurrences: List[Dict[str, Any]],
+) -> bool:
+    """Whether anyone is registered or has an activity entry on any occurrence.
+
+    Pending payment entries count; cancelled entries do not.
+    """
+    check_registrations = (
+        not event_effects.is_applicant_event(event_definition)
+        and event_definition.get("registrationEnabled") is True
+    )
+    for occurrence in occurrences:
+        occurrence_id = occurrence["occurrenceId"]
+        if check_registrations and event_registration.has_registrations(
+            tour_id, occurrence_id
+        ):
+            return True
+        if tour_query_has_match(
+            "EventActivityLogs",
+            tour_id,
+            "occurrenceId = :occurrenceId",
+            {":occurrenceId": occurrence_id},
+            filter_expression="attribute_not_exists(cancelledAt)",
+        ):
+            return True
+    return False
+
+
+def _moved_occurrence_op(
+    tour_id: str, before: Dict[str, Any], after: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Put a moved occurrence unless it changed since it was read."""
+    read = before.get("updatedAt")
+    unchanged = "updatedAt = :read" if read else "attribute_not_exists(updatedAt)"
+    values = {":status": before.get("status")}
+    if read:
+        values[":read"] = read
+    return {
+        "Put": {
+            "TableName": get_tour_table_name("EventOccurrence", tour_id),
+            "Item": after,
+            "ConditionExpression": f"#status = :status AND {unchanged}",
+            "ExpressionAttributeNames": {"#status": "status"},
+            "ExpressionAttributeValues": values,
+        }
+    }
 
 
 def _window_inside_event(
@@ -771,15 +968,32 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
     except event_payments.PaymentRuleError as exc:
         return _payment_rule_response(exc)
 
-    if "startDate" in body or "endDate" in body:
+    dates_supplied = "startDate" in body or "endDate" in body
+    became_single = _is_single(updated) and not _is_single(existing)
+    moves: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    if _is_single(updated) and (dates_supplied or became_single):
+        occurrences = _event_occurrences(tour_id, event_id, consistent_read=True)
+        if became_single:
+            conversion_error = _single_conversion_error(occurrences, updated)
+            if conversion_error:
+                return conversion_error
+        moves = _occurrences_to_move(occurrences, updated)
+        start_changes = updated.get("startDate") != existing.get("startDate") or any(
+            before["startDate"] != after["startDate"] for before, after in moves
+        )
+        if start_changes and _has_participant_activity(tour_id, existing, occurrences):
+            return error_response(
+                "START_DATE_LOCKED",
+                "The start date cannot be changed because this event already has "
+                "registrations, activity or payments. You can still change the "
+                "end date.",
+                status_code=409,
+            )
+    elif dates_supplied:
         outside = [
             occurrence.get("occurrenceId")
             for occurrence in _event_occurrences(tour_id, event_id)
-            if occurrence.get("status")
-            not in {
-                EventOccurrenceStatus.COMPLETED.value,
-                EventOccurrenceStatus.CANCELLED.value,
-            }
+            if occurrence.get("status") not in CLOSED_OCCURRENCE_STATUSES
             and not _window_inside_event(occurrence, updated)
         ]
         if outside:
@@ -802,21 +1016,46 @@ def update_event_definition(event: Dict[str, Any]) -> Dict[str, Any]:
         else "attribute_not_exists(paymentLockedActivityIds)"
     )
     try:
-        put_tour_item(
-            "Event",
-            tour_id,
-            updated,
-            condition_expression=condition,
-            expression_values={":locked": locked} if locked else None,
-        )
+        if moves:
+            # The event and its occurrence change together or not at all.
+            event_put = {
+                "TableName": get_tour_table_name("Event", tour_id),
+                "Item": updated,
+                "ConditionExpression": condition,
+            }
+            if locked:
+                event_put["ExpressionAttributeValues"] = {":locked": locked}
+            occurrence_puts = []
+            for before, after in moves:
+                after["updatedAt"] = updated["updatedAt"]
+                after["updatedBy"] = updated["updatedBy"]
+                occurrence_puts.append(_moved_occurrence_op(tour_id, before, after))
+            transact_write([{"Put": event_put}, *occurrence_puts])
+        else:
+            put_tour_item(
+                "Event",
+                tour_id,
+                updated,
+                condition_expression=condition,
+                expression_values={":locked": locked} if locked else None,
+            )
     except ClientError as exc:
-        if (
-            exc.response.get("Error", {}).get("Code")
-            == "ConditionalCheckFailedException"
-        ):
+        reasons = transaction_cancel_reasons(exc)
+        if exc.response.get("Error", {}).get(
+            "Code"
+        ) == "ConditionalCheckFailedException" or reasons[:1] == [
+            "ConditionalCheckFailed"
+        ]:
             return error_response(
                 "PAYMENT_LOCKED",
                 "A payment was started while the event was being updated; "
+                "reload and try again.",
+                status_code=409,
+            )
+        if {"ConditionalCheckFailed", "TransactionConflict"} & set(reasons):
+            return error_response(
+                "EVENT_UPDATE_CONFLICT",
+                "The event's occurrence changed while the event was being updated; "
                 "reload and try again.",
                 status_code=409,
             )
@@ -870,7 +1109,12 @@ def list_occurrences(event: Dict[str, Any]) -> Dict[str, Any]:
     if status_filter:
         items = [item for item in items if item.get("status") == status_filter]
     return success_response(
-        {"items": sorted(items, key=lambda item: item.get("dateSeq", ""))}
+        {
+            "items": sorted(
+                items,
+                key=lambda item: (item.get("date", ""), item.get("dateSeq", "")),
+            )
+        }
     )
 
 
@@ -909,6 +1153,10 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
     event_definition = _get_event_definition(tour_id, event_id)
     if not event_definition:
         return error_response("EVENT_NOT_FOUND", "Event not found.", status_code=404)
+    single = _is_single(event_definition)
+    # Checked before the body, so a retried request always gets this code.
+    if single and _has_live_occurrence(tour_id, event_id):
+        return _single_occurrence_exists_error()
     try:
         # startDate/endDate are required; legacy ``date`` means a one-day window.
         if "startDate" not in body and body.get("date"):
@@ -922,6 +1170,13 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             raise ValidationError(
                 "date, when sent, must equal startDate",
                 {"field": "date", "value": body["date"]},
+            )
+        if single and _differs_from_event_dates(start_date, end_date, event_definition):
+            raise ValidationError(
+                "The occurrence of a single event must have the event dates "
+                f"({event_definition.get('startDate') or '...'} to "
+                f"{event_definition.get('endDate') or '...'})",
+                {"field": "startDate", "value": start_date},
             )
         event_schedule.validate_inside(
             start_date,
@@ -944,10 +1199,11 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             )
         return bad_request_response("seq must be a positive integer")
 
-    occurrence_id = f"{event_id}#{start_date}#{seq}"
+    date_seq = f"{SINGLE_KEY_PART if single else start_date}#{seq}"
+    occurrence_id = f"{event_id}#{date_seq}"
     item = EventOccurrence(
         eventId=event_id,
-        dateSeq=f"{start_date}#{seq}",
+        dateSeq=date_seq,
         occurrenceId=occurrence_id,
         date=start_date,
         seq=seq,
@@ -970,6 +1226,9 @@ def create_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             exc.response.get("Error", {}).get("Code")
             == "ConditionalCheckFailedException"
         ):
+            # Another request may have created the single occurrence just now.
+            if single and _has_live_occurrence(tour_id, event_id):
+                return _single_occurrence_exists_error()
             return error_response(
                 "OCCURRENCE_ALREADY_EXISTS",
                 "An occurrence for this date and sequence already exists.",
@@ -1022,6 +1281,16 @@ def update_occurrence(event: Dict[str, Any]) -> Dict[str, Any]:
             end_date = event_schedule.optional_date(body, "endDate")
             if end_date is None:
                 raise ValidationError("endDate cannot be cleared", {"field": "endDate"})
+            if (
+                _is_single(event_definition)
+                and event_definition.get("endDate")
+                and end_date != event_definition["endDate"]
+            ):
+                raise ValidationError(
+                    "The occurrence of a single event ends on the event's end date; "
+                    "change the event dates instead",
+                    {"field": "endDate", "value": end_date},
+                )
             event_schedule.validate_range(occurrence["startDate"], end_date)
             event_schedule.validate_inside(
                 occurrence["startDate"],
@@ -1392,9 +1661,7 @@ def _count_outstanding_mandatory(
         riders = _applicant_participants(tour_id)
     else:
         riders = scan_tour_items("TourRider", tour_id)
-    records = _non_cancelled_records(
-        _scan_records_for_occurrence(tour_id, occurrence["occurrenceId"])
-    )
+    records = occurrence_records(tour_id, occurrence["occurrenceId"])
     completed_pairs = {
         (record.get("riderId"), record.get("activityId")) for record in records
     }
@@ -1771,6 +2038,12 @@ def record_activity(
     )
     if error:
         return error
+    if body.get("outcome") == EventRecordOutcome.PAYMENT_PENDING.value:
+        return error_response(
+            "VALIDATION_ERROR",
+            "outcome must be COMPLETED or OPTED_OUT",
+            status_code=400,
+        )
     if not self_service and not _effective_activity_enabled(occurrence, activity):
         return _activity_not_found()
 
@@ -2279,6 +2552,76 @@ def load_payment_record_context(
     return context, None
 
 
+def _payment_record(
+    context: RecordContext,
+    order_id: str,
+    method: str,
+    recorded_by: str,
+    outcome: EventRecordOutcome,
+    pending: Optional[Dict[str, Any]] = None,
+    late: bool = False,
+) -> Dict[str, Any]:
+    """The activity record of a payment; ``pending`` is the entry it replaces."""
+    activity_id = context.activity["activityId"]
+    now = utc_now_iso()
+    return EventActivityRecord(
+        occurrenceId=context.occurrence["occurrenceId"],
+        recordId=(
+            pending["recordId"]
+            if pending
+            else f"{context.participant_id}#{activity_id}#{now}"
+        ),
+        eventId=context.event_definition["eventId"],
+        activityId=activity_id,
+        activityName=context.activity.get("name"),
+        riderId=context.participant_id,
+        scannedBy=recorded_by,
+        timestamp=now,
+        method=method,
+        outcome=outcome,
+        syncedAt=now,
+        participantType=context.participant_type,
+        paymentOrderId=order_id,
+        lateCompletion=True if late else None,
+        createdAt=(pending or {}).get("createdAt") or now,
+    ).to_dict()
+
+
+def build_payment_pending_item(
+    tour_id: str,
+    context: RecordContext,
+    order_id: str,
+    method: str,
+    recorded_by: str,
+) -> Dict[str, Any]:
+    """Transaction item of the activity entry written with a new payment order.
+
+    It traces the order to the participant before any money moves. It does not
+    count as done until the payment succeeds.
+    """
+    record = _payment_record(
+        context,
+        order_id,
+        method,
+        recorded_by,
+        EventRecordOutcome.PAYMENT_PENDING,
+    )
+    return applicant_service.record_put_op(tour_id, record)
+
+
+def _superseded_pending_item(
+    tour_id: str, pending: Dict[str, Any], cancelled_by: str
+) -> Dict[str, Any]:
+    """Close the entry of a payment whose activity was recorded some other way."""
+    record = {
+        **pending,
+        "cancelledAt": utc_now_iso(),
+        "cancelledBy": cancelled_by,
+        "cancelReason": "Paid after the activity was already recorded",
+    }
+    return applicant_service.record_put_op(tour_id, record, replaces_pending=True)
+
+
 def build_payment_completion_items(
     tour_id: str,
     context: RecordContext,
@@ -2297,32 +2640,40 @@ def build_payment_completion_items(
         raise ValueError(f"Unsupported payment record method: {method}")
     activity_id = context.activity["activityId"]
     occurrence_id = context.occurrence["occurrenceId"]
-    records = occurrence_records(tour_id, occurrence_id)
+    all_records = _scan_records_for_occurrence(tour_id, occurrence_id)
+    records = _counted_records(all_records)
+    pending = next(
+        (
+            item
+            for item in _pending_payment_records(all_records)
+            if item.get("paymentOrderId") == order["orderId"]
+        ),
+        None,
+    )
     for existing in records:
         if (
             existing.get("riderId") == context.participant_id
             and existing.get("activityId") == activity_id
         ):
             return PaymentCompletion(
-                items=[], after_commit=lambda: None, existing_record=existing
+                items=(
+                    [_superseded_pending_item(tour_id, pending, recorded_by)]
+                    if pending
+                    else []
+                ),
+                after_commit=lambda: None,
+                existing_record=existing,
             )
 
-    now = utc_now_iso()
-    record = EventActivityRecord(
-        occurrenceId=occurrence_id,
-        recordId=f"{context.participant_id}#{activity_id}#{now}",
-        eventId=context.event_definition["eventId"],
-        activityId=activity_id,
-        activityName=context.activity.get("name"),
-        riderId=context.participant_id,
-        scannedBy=recorded_by,
-        timestamp=now,
-        method=method,
-        syncedAt=now,
-        participantType=context.participant_type,
-        paymentOrderId=order["orderId"],
-        lateCompletion=True if late else None,
-    ).to_dict()
+    record = _payment_record(
+        context,
+        order["orderId"],
+        method,
+        recorded_by,
+        EventRecordOutcome.COMPLETED,
+        pending=pending,
+        late=late,
+    )
 
     if context.participant_type == ParticipantScope.APPLICANT.value:
         import applicant_events  # pylint: disable=import-outside-toplevel
@@ -2333,6 +2684,7 @@ def build_payment_completion_items(
             context.activity,
             context.applicant,
             record,
+            replaces_pending=pending is not None,
         )
         return PaymentCompletion(
             items=items,
@@ -2354,7 +2706,11 @@ def build_payment_completion_items(
         )
 
     return PaymentCompletion(
-        items=[applicant_service.record_put_op(tour_id, record)],
+        items=[
+            applicant_service.record_put_op(
+                tour_id, record, replaces_pending=pending is not None
+            )
+        ],
         after_commit=notify_rider,
         record=record,
     )
@@ -2500,6 +2856,10 @@ def _load_event_dashboard_context(
 
     records = _scan_records_for_occurrence(tour_id, occurrence_id)
     return {
+        # None for callers who may not see payments.
+        "paymentPending": (
+            _pending_payment_records(records) if _can_view_payments(event) else None
+        ),
         "tourId": tour_id,
         "eventId": event_id,
         "occurrenceId": occurrence_id,
@@ -2508,8 +2868,12 @@ def _load_event_dashboard_context(
         "riders": riders,
         "registeredIds": registered_ids,
         "registrations": registrations,
-        "records": _non_cancelled_records(records),
-        "cancelled": [record for record in records if record.get("cancelledAt")],
+        "records": _counted_records(records),
+        "cancelled": [
+            record
+            for record in records
+            if record.get("cancelledAt") and not _is_payment_pending(record)
+        ],
     }, None
 
 
@@ -2615,7 +2979,9 @@ def _event_dashboard_data_version(context: Dict[str, Any]) -> str:
     sources += [(item, ("registeredAt",)) for item in context["registrations"]]
     sources += [
         (record, ("timestamp", "updatedAt", "createdAt", "cancelledAt"))
-        for record in context["records"] + context["cancelled"]
+        for record in context["records"]
+        + context["cancelled"]
+        + (context["paymentPending"] or [])
     ]
     for item, field_names in sources:
         candidates.extend(item[name] for name in field_names if item.get(name))
@@ -2701,6 +3067,8 @@ def get_event_dashboard(event: Dict[str, Any]) -> Dict[str, Any]:
         "cancelled": context["cancelled"],
         "summary": _build_event_dashboard_summary(context),
     }
+    if context["paymentPending"] is not None:
+        payload["paymentPending"] = context["paymentPending"]
     return _conditional_dashboard_response(event, payload)
 
 
@@ -2716,6 +3084,8 @@ def get_event_dashboard_progress(event: Dict[str, Any]) -> Dict[str, Any]:
         "summary": _build_event_dashboard_summary(context),
         "dataVersion": _event_dashboard_data_version(context),
     }
+    if context["paymentPending"] is not None:
+        payload["paymentPending"] = context["paymentPending"]
     return _conditional_dashboard_response(event, payload)
 
 
@@ -2745,8 +3115,9 @@ def get_rider_progress(event: Dict[str, Any]) -> Dict[str, Any]:
     event_filter = query_params.get("eventId")
     if event_filter:
         items = [item for item in items if item.get("eventId") == event_filter]
-    progress_items = [
-        {
+
+    def progress_item(item: Dict[str, Any]) -> Dict[str, Any]:
+        return {
             "eventId": item.get("eventId"),
             "occurrenceId": item.get("occurrenceId"),
             "activityId": item.get("activityId"),
@@ -2760,17 +3131,16 @@ def get_rider_progress(event: Dict[str, Any]) -> Dict[str, Any]:
                 if key in item
             },
         }
-        for item in items
-        if not item.get("cancelledAt")
-    ]
-    return success_response(
-        {
-            "items": progress_items,
-            "registrations": _rider_registration_statuses(
-                tour_id, rider_id, event_filter
-            ),
-        }
-    )
+
+    payload = {
+        "items": [progress_item(item) for item in _counted_records(items)],
+        "registrations": _rider_registration_statuses(tour_id, rider_id, event_filter),
+    }
+    if _can_view_payments(event):
+        payload["paymentPending"] = [
+            progress_item(item) for item in _pending_payment_records(items)
+        ]
+    return success_response(payload)
 
 
 def _rider_registration_statuses(
@@ -2832,9 +3202,7 @@ def _reconciliation_bag_pairs(
     final_activity_id = _final_activity_id(tour_id, event_id, occurrence)
     if not final_activity_id:
         return set()
-    records = _non_cancelled_records(
-        _scan_records_for_occurrence(tour_id, occurrence["occurrenceId"])
-    )
+    records = occurrence_records(tour_id, occurrence["occurrenceId"])
     return {
         (record.get("riderId"), record.get("typeCode"))
         for record in records
@@ -3033,7 +3401,8 @@ def get_bootstrap(event: Dict[str, Any]) -> Dict[str, Any]:
     payload = {
         "events": sorted(events, key=lambda item: item.get("eventId", "")),
         "activeOccurrences": sorted(
-            filtered_occurrences, key=lambda item: item.get("dateSeq", "")
+            filtered_occurrences,
+            key=lambda item: (item.get("date", ""), item.get("dateSeq", "")),
         ),
         "riderBaggageStatus": rider_baggage_status,
         "hotelStaysToday": hotel_stays_today,

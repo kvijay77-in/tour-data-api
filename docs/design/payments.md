@@ -1,5 +1,5 @@
 # Payments design
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-24_
 
 [← Architecture](architecture.md)
 
@@ -62,7 +62,7 @@ Amounts are integers in paise. Times are ISO 8601 UTC. Payment records are kept 
 | `AppConfig` | `PAYMENT/SETTINGS`, `PAYMENT/MERCHANT`, `BANK_CSV_FORMAT/<formatId>` | See below |
 | `TourMaster` | `paymentsEnabled` (default `false`) | Per-tour enable |
 | `Event-{tourId}` | Activity `payment` block; definition `paymentLockedAt`, `paymentLockedActivityIds` | Payment configuration; an activity is locked by its first order |
-| `EventActivityLogs-{tourId}` | `method` `PAYMENT` or `MANUAL`, `paymentOrderId`, `lateCompletion` | Records written by a payment |
+| `EventActivityLogs-{tourId}` | `method` `PAYMENT` or `MANUAL`, `paymentOrderId`, `lateCompletion`; `outcome` `PAYMENT_PENDING` until paid | One record per activity order, written with the order |
 | SSM SecureString `/<stack>/payments/<provider>/<name>` | `api-key-id`, `api-key-secret`, `callback-secret`, `callback-secret-previous` | Credentials (mock: `callback-secret` only) |
 | Payments data bucket `<stack>-payments-data-<account>` | `bank-uploads/<uploadId>.csv`, `settlement-reports/<provider>/<date>.json` | Private, encrypted, 8-year lifecycle |
 
@@ -314,7 +314,7 @@ flowchart TD
     FIN -- yes --> E3[409 ALREADY_PAID or<br/>ORDER_NOT_PAYABLE]
     FIN -- no --> EL{self-record checks}
     EL -- fail --> E4[the event error, unchanged]
-    EL -- pass --> NEW[find the order, or write guard,<br/>order, timeline and lock together]
+    EL -- pass --> NEW[find the order, or write guard, order,<br/>timeline, pending record and lock together]
     NEW --> ACT{attempt in progress?}
     ACT -- no --> START[new attempt, provider session]
     ACT -- yes --> Q{provider status}
@@ -326,6 +326,7 @@ flowchart TD
 
 - **One order per guard:** `GUARD#<occurrenceId>#<activityId>#<participantId>` holds `ownerOrderId` and is written only if absent. `occurrenceId` must belong to `eventId`, so one occurrence cannot be paid under two IDs.
 - **Lock:** the order transaction also adds the activity to the event's `paymentLockedActivityIds`, only if the definition is still the one the amount was read from. Otherwise the event is read and checked again.
+- **Traceability:** every activity order has a `PAYMENT_PENDING` record (`EventActivityLogs`) from the moment it exists, so a payment can always be traced to the participant's activity. Request orders belong to no event and have none.
 - **No second charge:** an attempt starts only on an `OPEN` order (`OPEN` → `IN_PROGRESS`, conditional). Before an attempt is replaced, the provider is asked about it; if it cannot be reached, nothing changes (`502`). If it reports success, the payment is [completed](#callbacks-and-completion) there and then (`409 ALREADY_PAID`), or `409 PAYMENT_STATE_CHANGED` when the result cannot be applied. An `INITIATED` attempt older than 60 seconds has no session and is marked `FAILED`.
 - **Expired session:** an attempt the provider still calls `PENDING` after `expiresAt` is marked `EXPIRED` and stays watched. An `UNKNOWN` attempt stays `UNKNOWN` until the provider gives a final answer.
 - **Provider failure:** the attempt is `FAILED` (`GATEWAY_ERROR`), the order returns to `OPEN`, and the API returns `502 PAYMENT_GATEWAY_ERROR` (`503` when the provider is not configured).
@@ -378,11 +379,11 @@ sequenceDiagram
 
 | Situation | Order | Activity record | Exception |
 |---|---|---|---|
-| `OPEN` or `IN_PROGRESS` | `PAID` | Written, `method` `PAYMENT`, recorded by `SYSTEM` | None |
+| `OPEN` or `IN_PROGRESS` | `PAID` | Pending record becomes `COMPLETED`, `method` `PAYMENT`, recorded by `SYSTEM` | None |
 | Activity window has closed | `PAID`, `LATE_COMPLETION` | Written, `lateCompletion` | `LATE_COMPLETION` |
 | `onSuccessStatus` not allowed from the current status | `PAID` | Written, status unchanged | `STATUS_NOT_APPLIED` (`details.recordWritten` `true`) |
-| Event, occurrence or activity no longer readable | `PAID` | None | `STATUS_NOT_APPLIED` (`details.recordWritten` `false`) |
-| A record for the activity already exists | `PAID`, `DUPLICATE` | None added | `DUPLICATE_PAYMENT` |
+| Event, occurrence or activity no longer readable | `PAID` | Stays pending | `STATUS_NOT_APPLIED` (`details.recordWritten` `false`) |
+| A record for the activity already exists (for example an opt-out) | `PAID`, `DUPLICATE` | Pending record is cancelled, none added | `DUPLICATE_PAYMENT` |
 | Already `PAID` | Unchanged, `DUPLICATE` | None | `DUPLICATE_PAYMENT` |
 | `EXPIRED`, `CANCELLED` or `REVERSED` | Unchanged, `OVERPAID` | None | `OVERPAYMENT` |
 

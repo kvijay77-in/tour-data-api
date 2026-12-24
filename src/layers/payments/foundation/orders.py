@@ -19,7 +19,7 @@ from dynamodb_utils import (
     query_tour_items,
 )
 from event_effects import scope_of
-from models import ParticipantScope, TourStatus, utc_now_iso
+from models import PAYMENT_METHOD, ParticipantScope, TourStatus, utc_now_iso
 from validation import (
     ValidationError,
     validate_activity_id,
@@ -302,8 +302,12 @@ def _new_order(
     request: Record,
     context: event_engine.RecordContext,
     actor: str,
+    method: str,
 ) -> Optional[Record]:
-    """Write guard, order, timeline and lock together; ``None`` when something changed."""
+    """Write guard, order, timeline, activity entry and lock together.
+
+    ``None`` when something changed.
+    """
     definition = context.event_definition
     activity = context.activity
     order = PaymentOrder(
@@ -344,6 +348,9 @@ def _new_order(
                 actor,
                 to_status=OrderStatus.OPEN.value,
             ),
+            event_engine.build_payment_pending_item(
+                tour_id, context, order["orderId"], method, actor
+            ),
             *_lock_op(tour_id, definition, request["activityId"]),
         ]
     )
@@ -357,6 +364,7 @@ def ensure_activity_order(
     context: event_engine.RecordContext,
     actor: str,
     recheck: Callable[[], event_engine.RecordContext],
+    method: str = PAYMENT_METHOD,
 ) -> Record:
     """Create the participant's order for the activity, or return the existing one.
 
@@ -364,7 +372,7 @@ def ensure_activity_order(
     the order was written.
     """
     for _ in range(_CREATE_TRIES):
-        order = _new_order(tour_id, profile_id, request, context, actor)
+        order = _new_order(tour_id, profile_id, request, context, actor, method)
         if order:
             return order
         order = guarded_order(tour_id, request, context.participant_id)

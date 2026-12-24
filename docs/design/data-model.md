@@ -1,5 +1,5 @@
 # Data model
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-24_
 
 ## Table strategy
 
@@ -47,8 +47,8 @@ The payments nested stack (`stacks/payments/template.yaml`) owns two more shared
 | `NotificationArchive` | Archived tour-scoped notification records |
 | `Artifacts` | Metadata for tour and ride files stored in S3 |
 | `Event` | Event definitions, including embedded activity definitions |
-| `EventOccurrence` | Dated event instances and occurrence-level overrides |
-| `EventActivityLogs` | Event activity scan and completion records |
+| `EventOccurrence` | Dated event instances and occurrence-level overrides; partition key `eventId`, sort key `dateSeq` (`<startDate>#<seq>`, or `SINGLE#<seq>` for `SINGLE` events) |
+| `EventActivityLogs` | Event activity scan and completion records, and pending payment entries (`outcome` `PAYMENT_PENDING`) |
 | `EventRegistration` | Occurrence/rider registrations; partition key `occurrenceId`, sort key `riderId`, GSI `RiderIdIndex` |
 | `Hotel` | Tour hotel records |
 | `RoomAllocation` | One rider's room allocation for one stay date |

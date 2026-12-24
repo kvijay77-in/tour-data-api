@@ -73,6 +73,25 @@ def list_registrations(tour_id: str, occurrence_id: str) -> List[Dict[str, Any]]
         raise
 
 
+def has_registrations(tour_id: str, occurrence_id: str) -> bool:
+    """Whether at least one rider is registered for an occurrence."""
+    try:
+        return bool(
+            get_tour_table(REGISTRATION_TABLE_TYPE, tour_id)
+            .query(
+                KeyConditionExpression="occurrenceId = :occurrenceId",
+                ExpressionAttributeValues={":occurrenceId": occurrence_id},
+                Limit=1,
+                ConsistentRead=True,
+            )
+            .get("Items")
+        )
+    except ClientError as exc:
+        if _is_missing_table(exc):
+            return False
+        raise
+
+
 def list_rider_registrations(tour_id: str, rider_id: str) -> List[Dict[str, Any]]:
     """Return all stored registrations for a rider (uses the RiderIdIndex GSI)."""
     try:

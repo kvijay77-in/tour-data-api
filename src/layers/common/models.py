@@ -201,6 +201,8 @@ class EventRecordOutcome(str, Enum):
     COMPLETED = "COMPLETED"
     OPTED_OUT = "OPTED_OUT"
     FLAGGED = "FLAGGED"
+    # Written with a new payment order; becomes COMPLETED when the payment succeeds.
+    PAYMENT_PENDING = "PAYMENT_PENDING"
 
 
 class HotelUploadStatus(str, Enum):
